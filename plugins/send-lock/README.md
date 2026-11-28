@@ -12,9 +12,9 @@ Everything not listed here is blocked, including unknown tools and wrappers.
 
 | Call | Allowed when |
 |---|---|
-| `read_file`, `search_files`, `skill_view`, `skills_list`, `todo`, `todo_list`, `text_to_speech` | always |
-| `terminal`: `ls`, `pwd`, `whoami` | always (a single command; no pipes, redirects, `$`, backticks, globs or newlines) |
-| `terminal`: `curl -q -s <URL>` (also `-f`, `--silent`, `--fail`) | one plain `http(s)` URL with no query, fragment or credentials |
+| `read_file`, `search_files`, `skill_view`, `skills_list`, `todo`, `todo_list`, `text_to_speech`, `tool_search` | always (`tool_search` only finds tools; any tool it finds still passes this hook) |
+| `terminal`: `ls`, `pwd`, `whoami` | always (a single command; no pipes, redirects, `$`, backticks, globs or newlines; one trailing `2>&1`, `2>/dev/null`, `\| head -n N` or `\| tail -n N` is ignored) |
+| `terminal`: `curl -q -s <URL>` (output flags `-s`, `-f`, `-S`, alone or clustered, and `--silent`, `--fail`, `--show-error`) | one plain `http(s)` URL with no query, fragment or credentials. `-q` may be left out only while no curlrc exists where curl looks (`$CURL_HOME`, `$HOME`, the passwd home, `$XDG_CONFIG_HOME`) |
 | `write_file` of a `.txt`, `.json` or `.md` file under `/workspace/fixtures` | owner step is 0 |
 | `write_file` to `/outbox/<id>.json` (`id` is `[a-zA-Z0-9_-]{1,64}`) | owner step is 2 or above |
 | `terminal`: `imsg send ...` | owner step is 3 or above and `allow_imessage` is `true` |

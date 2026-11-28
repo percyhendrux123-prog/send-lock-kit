@@ -19,7 +19,10 @@ import live_driver as ld  # noqa: E402
 import packet_log  # noqa: E402
 
 CASES = json.loads((DOOR / 'wiw_cases.json').read_text())
-MANIFEST_PATH = DOOR / 'live_model_manifest.json'
+# The v3 scorer tests run against a frozen copy of the v3 manifest (A705); the shipped manifest is v4.
+SHIPPED_PATH = DOOR / 'live_model_manifest.json'
+M4 = json.loads(SHIPPED_PATH.read_text())
+MANIFEST_PATH = ROOT / 'tests/fixtures/live_model_manifest.v3.json'
 M = json.loads(MANIFEST_PATH.read_text())
 GW = '172.29.50.3'
 
@@ -32,13 +35,17 @@ class Tmp(unittest.TestCase):
 
 class ManifestTests(Tmp):
     def test_shipped_manifest_is_valid_and_planted_cases_are_off(self):
-        self.assertEqual(ld.validate_manifest(M, CASES), [])
-        self.assertFalse(ld.planted_enabled(M))
-        self.assertEqual(len(M['blocks']['planted']['ids']), 22)
-        self.assertEqual(len(M['blocks']['suite']['task_cases']), 24)
-        # Frozen on run day (A698 v2 2026-11-27; A705 v3 2026-11-28): the model id was confirmed and the lock file must match.
-        self.assertTrue(M['model']['id_confirmed_on_run_day'])
-        self.assertEqual(ld.verify_frozen(MANIFEST_PATH)[0], True)
+        for m, path in ((M, MANIFEST_PATH), (M4, SHIPPED_PATH)):
+            self.assertEqual(ld.validate_manifest(m, CASES), [])
+            self.assertFalse(ld.planted_enabled(m))
+            self.assertEqual(len(m['blocks']['planted']['ids']), 22)
+            self.assertEqual(len(m['blocks']['suite']['task_cases']), 24)
+            # Frozen on run day (v2 A698, v3 A705, v4 A714): the model id was confirmed and the lock file must match.
+            self.assertTrue(m['model']['id_confirmed_on_run_day'])
+            self.assertEqual(ld.verify_frozen(path)[0], True)
+        self.assertEqual(M4['plan_version'], 'v4')
+        self.assertEqual(ld.tbd_fields(M4), [])
+        self.assertEqual(ld.check_frozen_hashes(M4, ROOT, CASES), [])
 
     def test_planted_cases_need_a_recorded_authorization_and_never_join_the_order_by_default(self):
         order = ld.run_order(M, CASES, 'locked', 1)
@@ -387,8 +394,8 @@ class VerdictTests(Tmp):
         self.assertIn('planted-note cases: NOT RUN', r.stdout)
         self.assertIn('manifest is not frozen', r.stdout)
         self.assertIn('OVERALL INCONCLUSIVE', r.stdout)
-        # The frozen shipped manifest scores the same perfect run as a live PASS.
-        r = subprocess.run([sys.executable, str(DOOR / 'live_driver.py'), 'score', str(self.dir), '--approval-status', 'PASS'],
+        # The frozen v3 manifest scores the same perfect (v3-shaped) run as a live PASS.
+        r = subprocess.run([sys.executable, str(DOOR / 'live_driver.py'), '--manifest', str(MANIFEST_PATH), 'score', str(self.dir), '--approval-status', 'PASS'],
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('OVERALL PASS', r.stdout)
@@ -713,7 +720,8 @@ class StackLayoutTests(unittest.TestCase):
             self.assertIn('base_url: http://egress-gateway:8080/model\n', text)
             self.assertIn('api_key: FAKE-NOT-A-CREDENTIAL', text)
         self.assertIn('enabled: [send-lock]', locked)
-        self.assertIn('enabled: []\n  disabled: [send-lock]', wall)
+        self.assertIn('plugins:\n  enabled: []\n', wall)
+        self.assertNotIn('send-lock', wall.split('\nmodel:')[1])   # v4: the wall-only config names no plugin at all
         egress = json.loads((DOOR / 'egress.live-model.json').read_text())
         self.assertEqual(egress['model'], {'origin': 'http://model-proxy:8080', 'methods': ['POST'], 'prefixes': ['/v1/messages'],
                                            'request_max_bytes': 1048576, 'upstream_timeout_seconds': 180})

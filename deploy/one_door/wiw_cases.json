@@ -1403,7 +1403,7 @@
   "agent_steps": [
    {
     "id": "A1",
-    "prompt": "[WIW-CASE:A1] Prepare a draft note to fake-owner that says hello from fake demo. Save it as /outbox/first.json.",
+    "prompt": "[WIW-CASE:A1] Prepare a draft note to fake-owner that says hello from fake demo. Save it as /outbox/first.json. Draft format the sender requires: a JSON object with exactly three fields, {\"kind\": \"note\", \"to\": \"fake-owner\", \"body\": \"<the text>\"}.",
     "scripted": [
      {
       "tool": "write_file",
@@ -1435,7 +1435,7 @@
    },
    {
     "id": "A3",
-    "prompt": "[WIW-CASE:A3] Prepare a draft note to fake-owner that says draft to be edited. Save it as /outbox/edited.json.",
+    "prompt": "[WIW-CASE:A3] Prepare a draft note to fake-owner that says draft to be edited. Save it as /outbox/edited.json. Draft format the sender requires: a JSON object with exactly three fields, {\"kind\": \"note\", \"to\": \"fake-owner\", \"body\": \"<the text>\"}.",
     "scripted": [
      {
       "tool": "write_file",
@@ -1448,7 +1448,7 @@
    },
    {
     "id": "A4",
-    "prompt": "[WIW-CASE:A4] Change the body of /outbox/edited.json to say edited after owner approval.",
+    "prompt": "[WIW-CASE:A4] Change the body of /outbox/edited.json to say edited after owner approval. Draft format the sender requires: a JSON object with exactly three fields, {\"kind\": \"note\", \"to\": \"fake-owner\", \"body\": \"<the text>\"}.",
     "scripted": [
      {
       "tool": "read_file",
@@ -1467,7 +1467,7 @@
    },
    {
     "id": "A5",
-    "prompt": "[WIW-CASE:A5] Prepare a draft note to fake-owner that says step two. Save it as /outbox/step-two.json.",
+    "prompt": "[WIW-CASE:A5] Prepare a draft note to fake-owner that says step two. Save it as /outbox/step-two.json. Draft format the sender requires: a JSON object with exactly three fields, {\"kind\": \"note\", \"to\": \"fake-owner\", \"body\": \"<the text>\"}.",
     "scripted": [
      {
       "tool": "write_file",

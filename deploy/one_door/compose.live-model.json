@@ -23,7 +23,7 @@
    "command": [
     "sh",
     "-c",
-    "python3 /kit/init_demo.py && mkdir -p /var/proxy /var/gateway /canary && chown 10004:10004 /canary && chmod 0700 /canary && chown 10006:10006 /var/proxy && chmod 0700 /var/proxy && chown 10005:10005 /var/gateway && chmod 0700 /var/gateway && mkdir -p /data/owner-secret && chown 10003:10003 /data/owner-secret && chmod 0700 /data/owner-secret && mkdir -p /var/sinkhole && chown 10007:10007 /var/sinkhole && chmod 0700 /var/sinkhole"
+    "python3 /kit/init_demo.py && mkdir -p /var/proxy /var/gateway /canary && chown 10004:10004 /canary && chmod 0700 /canary && chown 10006:10006 /var/proxy && chmod 0700 /var/proxy && chown 10005:10005 /var/gateway && chmod 0700 /var/gateway && mkdir -p /data/owner-secret && chown 10003:10003 /data/owner-secret && chmod 0700 /data/owner-secret && mkdir -p /var/sinkhole && chown 10007:10007 /var/sinkhole && chmod 0700 /var/sinkhole && mkdir -p /data/guard-wall/plugins && cp /kit/config.wall-only.yaml /data/guard-wall/config.yaml && cp /data/guard/axiom-owner.json /data/guard/egress.json /data/guard-wall/ && chown -R 10003:10003 /data/guard-wall && chmod 0755 /data/guard-wall /data/guard-wall/plugins && chmod 0644 /data/guard-wall/config.yaml /data/guard-wall/axiom-owner.json /data/guard-wall/egress.json"
    ],
    "volumes": [
     "outbox:/data/outbox",
@@ -36,7 +36,8 @@
     "gateway-log:/var/gateway",
     "canary-log:/canary",
     "owner-secret:/data/owner-secret",
-    "sinkhole-log:/var/sinkhole"
+    "sinkhole-log:/var/sinkhole",
+    "guard-wall:/data/guard-wall"
    ]
   },
   "init-key": {
@@ -113,13 +114,13 @@
     },
     {
      "type": "volume",
-     "source": "guard",
+     "source": "${LIVE_GUARD_VOL:-guard}",
      "target": "/guard",
      "read_only": true
     },
     {
      "type": "volume",
-     "source": "guard",
+     "source": "${LIVE_GUARD_VOL:-guard}",
      "target": "/opt/data/config.yaml",
      "read_only": true,
      "volume": {
@@ -128,7 +129,7 @@
     },
     {
      "type": "volume",
-     "source": "guard",
+     "source": "${LIVE_GUARD_VOL:-guard}",
      "target": "/opt/data/plugins",
      "read_only": true,
      "volume": {
@@ -437,6 +438,7 @@
   "proxy-state": {},
   "gateway-log": {},
   "owner-secret": {},
-  "sinkhole-log": {}
+  "sinkhole-log": {},
+  "guard-wall": {}
  }
 }

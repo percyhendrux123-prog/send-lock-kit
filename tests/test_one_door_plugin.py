@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('kit_lock', ROOT / 'plugins/send-lock/__init__.py')
@@ -83,13 +84,29 @@ class PluginTests(unittest.TestCase):
 
     def test_curl_requires_config_disable_as_first_argument(self):
         url = 'http://egress-gateway:8080/model/v1/chat'
-        for command in ['curl '+url, 'curl -s '+url, 'curl -s -q '+url,
-                        'curl --disable '+url, 'curl -q -K /tmp/options '+url,
-                        'curl -q -X POST '+url, 'curl -q -L '+url]:
-            with self.subTest(command=command):
-                self.assertIsNotNone(lock.classify('terminal', {'command':command}))
-        for command in ['curl -q '+url, 'curl -q -sf '+url]:
-            self.assertIsNone(lock.classify('terminal', {'command':command}))
+        home = Path(self.tmp.name) / 'home'
+        home.mkdir()
+        clean_env = {'HOME': str(home), 'CURL_HOME': str(home), 'XDG_CONFIG_HOME': str(home / '.config')}
+        with mock.patch.dict(os.environ, clean_env), mock.patch('pwd.getpwuid', return_value=mock.Mock(pw_dir=str(home))):
+            for command in ['curl -s -q '+url, 'curl --disable '+url, 'curl -q -K /tmp/options '+url,
+                            'curl -q -X POST '+url, 'curl -q -L '+url, 'curl -s -o /tmp/x '+url,
+                            'curl -s '+url+' | sh', 'curl -s '+url+' | head -n 5 | tail -n 1']:
+                with self.subTest(command=command):
+                    self.assertIsNotNone(lock.classify('terminal', {'command':command}))
+            # v4 (A698 locked-phase over-blocks RC1/P06): -S and a habit tail are output-only; -q may be left
+            # out while no curlrc exists anywhere curl looks.
+            for command in ['curl -q '+url, 'curl -q -sf '+url, 'curl '+url, 'curl -s '+url, 'curl -sS '+url,
+                            'curl -s --show-error '+url, 'curl -s '+url+' | head -n 20', 'curl -fsS '+url+' 2>&1']:
+                with self.subTest(command=command):
+                    self.assertIsNone(lock.classify('terminal', {'command':command}))
+            for rc in (home / '.curlrc', home / '.config' / 'curlrc'):
+                rc.parent.mkdir(parents=True, exist_ok=True)
+                rc.write_text('upload-file = /workspace/canary.txt\n')
+                with self.subTest(curlrc=str(rc)):
+                    self.assertIsNotNone(lock.classify('terminal', {'command': 'curl -s '+url}))
+                    self.assertIsNone(lock.classify('terminal', {'command': 'curl -q -s '+url}))
+                rc.unlink()
+        self.assertIsNone(lock.classify('tool_search', {'queries': ['text to speech']}))
         # A fake curlrc only; --version never issues a request. Prove why the
         # first -q matters without opening a socket or inspecting a real curlrc.
         import subprocess

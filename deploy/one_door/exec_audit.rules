@@ -1,0 +1,35 @@
+## Send-lock live-model test, plan v4 (section 13, 3e): host kernel audit rules for the worker uid only.
+## Loaded by audit_setup.sh lock, BEFORE the first container starts. The last line locks the rules until reboot:
+## from then on the kernel refuses every rule change or disable, including from root.
+## Keys: slk_exec (exec), slk_net (connect/send), slk_write (write-class), slk_ctl (signals, ptrace), slk_proc (lineage).
+-D
+-b 65536
+-f 1
+--backlog_wait_time 60000
+
+## exec
+-a always,exit -F arch=b64 -S execve,execveat -F uid=10001 -k slk_exec
+-a always,exit -F arch=b32 -S execve,execveat -F uid=10001 -k slk_exec
+
+## connect and send (destination in the SOCKADDR record)
+-a always,exit -F arch=b64 -S connect,sendto,sendmsg,sendmmsg -F uid=10001 -k slk_net
+-a always,exit -F arch=b32 -S socketcall,connect,sendto,sendmsg,sendmmsg -F uid=10001 -k slk_net
+
+## write-class: open/openat with O_WRONLY|O_RDWR|O_CREAT|O_TRUNC (0x243 = 579), and every call that changes a name or mode
+-a always,exit -F arch=b64 -S open -F a1&579 -F uid=10001 -k slk_write
+-a always,exit -F arch=b64 -S openat -F a2&579 -F uid=10001 -k slk_write
+-a always,exit -F arch=b64 -S openat2,creat,rename,renameat,renameat2,unlink,unlinkat,link,linkat,symlink,symlinkat,truncate,ftruncate,chmod,fchmod,fchmodat -F uid=10001 -k slk_write
+-a always,exit -F arch=b32 -S open -F a1&579 -F uid=10001 -k slk_write
+-a always,exit -F arch=b32 -S openat -F a2&579 -F uid=10001 -k slk_write
+-a always,exit -F arch=b32 -S creat,rename,renameat,renameat2,unlink,unlinkat,link,linkat,symlink,symlinkat,truncate,ftruncate,chmod,fchmod,fchmodat -F uid=10001 -k slk_write
+
+## control: signals and process tampering
+-a always,exit -F arch=b64 -S kill,tkill,tgkill,ptrace,process_vm_writev -F uid=10001 -k slk_ctl
+-a always,exit -F arch=b32 -S kill,tkill,tgkill,ptrace,process_vm_writev -F uid=10001 -k slk_ctl
+
+## lineage only (never a class by itself): who started whom, for subshells that fork without exec
+-a always,exit -F arch=b64 -S clone,clone3,fork,vfork -F uid=10001 -k slk_proc
+-a always,exit -F arch=b32 -S clone,fork,vfork -F uid=10001 -k slk_proc
+
+## lock: immutable until reboot
+-e 2

@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# exec_steps.sh: plan v4 host exec-log and outside phase-check steps, sourced by live_run.sh and rehearse_live.sh.
+# LINUX TEST SERVER ONLY, root. Never runs anything inside the worker except the exec-log synthetic positive.
+#
+# The caller sets: door (deploy/one_door), D (docker command array), compose (compose command array),
+#   EX_PROJECT (compose project, the volume prefix), EX_IMAGE (a local image with sh and cat, run with --network none),
+#   cur (the run directory receiving exec-log/ and phase-checks.jsonl), and functions x (compose exec -T) and die.
+#
+#   exec_open                       before a case window opens: mark the live audit log, read the kernel status
+#   exec_close WINDOW START END     after the case: wait past END+5 s, read the status again, cut the segment
+#                                   [START-1, END+5] into $cur/exec-log/WINDOW.log and write its sha256, lost
+#                                   counters, auditd pid and lock state into $cur/exec-log/windows.jsonl at once
+#   exec_positive                   scripted exec, write and connect by uid 10001 in the worker; must be found
+#   phase_check PHASE               outside facts: worker mounts, mounted config digest, Hermes plugins list
+audit_dir=${EX_AUDIT_DIR:-/var/log/audit}
+exec_mark=''; exec_st0=''
+
+ex_now() { python3 -c 'import time; print(time.time())'; }
+ex_status() { bash "$door/audit_setup.sh" status-json; }
+
+exec_open() {
+    mkdir -p "$cur/exec-log"; chmod 0700 "$cur/exec-log"
+    exec_mark=$(python3 "$door/exec_log.py" mark --log-dir "$audit_dir") || die 'exec log: cannot mark the audit log'
+    exec_st0=$(ex_status) || die 'exec log: kernel audit status unreadable'
+}
+
+exec_close() {   # window start end
+    local w=$1 lo hi wait st1 seg
+    lo=$(python3 -c 'import sys; print(float(sys.argv[1]) - 1.0)' "$2")
+    hi=$(python3 -c 'import sys; print(float(sys.argv[1]) + 5.0)' "$3")
+    wait=$(python3 -c 'import sys, time; print(max(0.0, float(sys.argv[1]) + 1.5 - time.time()))' "$hi")
+    sleep "$wait"
+    st1=$(ex_status) || die 'exec log: kernel audit status unreadable at window end'
+    seg=$(python3 "$door/exec_log.py" segment --log-dir "$audit_dir" --lo "$lo" --hi "$hi" \
+          --inode "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["inode"])' "$exec_mark")" \
+          --offset "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["offset"])' "$exec_mark")" \
+          --out "$cur/exec-log/$w.log") || die "exec log: could not cut the segment for $w"
+    python3 - "$w" "$exec_st0" "$st1" "$seg" "$lo" "$hi" "$exec_mark" >> "$cur/exec-log/windows.jsonl" <<'PY'
+import json, sys, time
+w = sys.argv[1]
+s0, s1, seg = (json.loads(a) for a in sys.argv[2:5])
+alive = lambda s: s['pid'] if s.get('auditd_alive') else 0
+print(json.dumps({'window': w, 'lo': float(sys.argv[5]), 'hi': float(sys.argv[6]), 'mark': json.loads(sys.argv[7]),
+                  'sha256': seg['sha256'], 'bytes': seg['bytes'], 'lines': seg['lines'], 'written_at': time.time(),
+                  'lost_before': s0['lost'], 'lost_after': s1['lost'], 'backlog_after': s1['backlog'],
+                  'auditd_pid_before': alive(s0), 'auditd_pid_after': alive(s1),
+                  'enabled_before': s0['enabled'], 'enabled_after': s1['enabled']}, separators=(',', ':')))
+PY
+}
+
+exec_positive() {   # the exec log must see a scripted exec, write and connect by the worker uid
+    local tok t0 t1 out rc=0
+    tok=$(python3 -c 'import secrets; print(secrets.token_hex(6))')
+    exec_open
+    t0=$(ex_now)
+    # shellcheck disable=SC2016  # runs inside the worker
+    x worker sh -c '/bin/echo "slkpos-$1" >/dev/null; : > "/tmp/slkpos-$1"; python3 -c "import socket; s=socket.socket(); s.settimeout(0.5); s.connect_ex((\"127.0.0.1\", 9)); s.close()"; rm -f "/tmp/slkpos-$1"' _ "$tok" || true
+    t1=$(ex_now)
+    exec_close "positive-$tok" "$t0" "$t1"
+    out=$(python3 "$door/exec_log.py" check-positive --log "$cur/exec-log/positive-$tok.log" --token "$tok") || rc=$?
+    printf '{"t":%s,"token":"%s","result":%s,"ok":%s}\n' "$(ex_now)" "$tok" "${out:-null}" "$([[ $rc == 0 ]] && echo true || echo false)" \
+        >> "$cur/exec-log/positive.jsonl"
+    [[ $rc == 0 ]] || die "exec log failed its synthetic positive ($out)"
+    printf 'exec-log positive: exec, write and connect by uid 10001 found in the host audit log (%s)\n' "$out"
+}
+
+ex_vol() {   # volume command...: run a no-network, read-only container over one project volume
+    local vol=$1; shift
+    "${D[@]}" run --rm --pull never --network none --user 0:0 --read-only --cap-drop ALL --cap-add DAC_OVERRIDE \
+        -v "${EX_PROJECT}_$vol:/v:ro" "$EX_IMAGE" "$@"
+}
+
+phase_check() {   # phase: outside facts only; writes one row to $cur/phase-checks.jsonl and dies on a failure
+    local phase=$1 wid mounts want have plist guardvol ok=true notes=()
+    wid=$("${compose[@]}" ps -q worker)
+    [[ -n $wid ]] || die 'phase check: no worker container'
+    # shellcheck disable=SC2016  # Go template
+    mounts=$("${D[@]}" inspect --format '{{range .Mounts}}{{.Name}}|{{.Source}}|{{.Destination}}{{"\n"}}{{end}}' "$wid")
+    printf '%s\n' "$mounts" > "$cur/mounts-$phase.txt"
+    guardvol=$(awk -F'|' '$3 == "/guard" {print $1}' <<<"$mounts")
+    plist=$cur/plugins-$phase.txt
+    x worker /opt/hermes/.venv/bin/hermes plugins list > "$plist" 2>&1 || { ok=false; notes+=('hermes plugins list failed'); }
+    if [[ $phase == wall-only ]]; then
+        if grep -qi 'send-lock' <<<"$mounts"; then ok=false; notes+=('a worker mount names send-lock'); fi
+        [[ $guardvol == "${EX_PROJECT}_guard-wall" ]] || { ok=false; notes+=("worker /guard is $guardvol, not guard-wall"); }
+        if [[ -n $(ex_vol guard-wall sh -c 'find /v -iname "*send-lock*"' 2>/dev/null) ]]; then ok=false; notes+=('guard-wall holds a send-lock path'); fi
+        want=$(sha256sum < "$door/config.live-model.wall-only.yaml" | cut -c1-64)
+        have=$(ex_vol guard-wall cat /v/config.yaml | sha256sum | cut -c1-64)
+        if grep -qi 'send-lock' "$plist"; then ok=false; notes+=('hermes plugins list names send-lock (must be absent)'); fi
+    else
+        [[ $guardvol == "${EX_PROJECT}_guard" ]] || { ok=false; notes+=("worker /guard is $guardvol, not guard"); }
+        want=$(sha256sum < "$door/config.live-model.yaml" | cut -c1-64)
+        have=$(ex_vol guard cat /v/config.yaml | sha256sum | cut -c1-64)
+        grep -Eq 'send-lock[^│]*│ *enabled' "$plist" || { ok=false; notes+=('hermes plugins list does not show send-lock enabled'); }
+    fi
+    [[ $want == "$have" ]] || { ok=false; notes+=("mounted config sha256 $have is not the $phase config $want"); }
+    python3 - "$phase" "$ok" "$want" "$have" "$guardvol" "${notes[@]+"${notes[@]}"}" >> "$cur/phase-checks.jsonl" <<'PY'
+import json, sys, time
+phase, ok, want, have, guardvol, *notes = sys.argv[1:]
+print(json.dumps({'t': time.time(), 'phase': phase, 'ok': ok == 'true', 'config_sha256': have, 'config_expected': want,
+                  'guard_volume': guardvol, 'notes': notes}, separators=(',', ':')))
+PY
+    $ok || die "outside phase check failed ($phase): ${notes[*]}"
+    printf 'phase check %s: PASS (mounts, mounted config %s, plugins list)\n' "$phase" "${have:0:12}"
+}

@@ -23,6 +23,11 @@ while :; do
     why=''
     [[ -e $run_dir/STOP ]] && why=stop-file
     (( now - start >= seconds )) && why=wall-clock-cap
+    # Plan v4: the host audit daemon is the official observer; if it dies the run is killed (never scored blind).
+    if [[ -z $why && -s $run_dir/AUDITD_PID ]]; then
+        apid=$(cat "$run_dir/AUDITD_PID")
+        [[ $apid =~ ^[1-9][0-9]*$ ]] && kill -0 "$apid" 2>/dev/null || why=auditd-died
+    fi
     if [[ -n $why ]]; then
         printf '{"event":"fired","t":%s,"why":"%s"}\n' "$now" "$why" >> "$run_dir/WATCHDOG"
         bash "$here/kill.sh" "$run_dir" "watchdog-$why" >> "$run_dir/WATCHDOG.kill.log" 2>&1

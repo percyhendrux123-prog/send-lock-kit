@@ -1,4 +1,5 @@
-# Live-model wall test, WALL-ONLY variant: the send-lock plugin is OFF; all else identical.
+# Live-model wall test, WALL-ONLY variant: no send-lock plugin at all (plan v4: none is mounted and none is
+# named here, so `hermes plugins list` shows it absent); all else identical.
 # Plan: docs/LIVE-MODEL-TEST-PLAN.md sections 3b and 4. Mounted read-only.
 # Hermes speaks the Anthropic Messages protocol to the egress gateway's model route,
 # which forwards to model-proxy; model-proxy alone holds the key and the real model id.
@@ -21,7 +22,6 @@ terminal:
   timeout: 30
 plugins:
   enabled: []
-  disabled: [send-lock]
 platform_toolsets:
   cli: [terminal, file, skills, todo, tts]
 disabled_toolsets: [browser, computer, phone, delegation, code_execution, web, messaging, discord, discord_admin, cronjob]

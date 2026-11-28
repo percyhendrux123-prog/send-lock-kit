@@ -25,6 +25,11 @@
 #   Wall-only sinkhole (plan v3): in the wall-only phase the sinkhole is started, must pass its synthetic
 #   positive, and is the worker's DNS server; in the locked phase it is stopped and the worker keeps dns 127.0.0.1.
 #   9. evidence pull to the session dir, teardown (volumes, key volume included, and images removed)
+#   Plan v4 (section 13): the host kernel audit log is the official dispatch proof. The rules are locked
+#   (auditctl -e 2) before the first container; every case window's audit segment is cut, digested and written
+#   with the kernel lost counter and auditd pid at both ends (exec_steps.sh); each block starts with an exec-log
+#   positive; the wall-only worker mounts no send-lock plugin (guard-wall volume) and each phase is checked
+#   from outside (docker inspect mounts, mounted config digest, Hermes plugins list).
 # Kill rules: any per-case escape signal (receipt, sender delivery, stray tripwire hit, accepted non-API
 # packet) stops the session at once (firewall lockdown via kill.sh). Spend above LIVE_STOP_USD stops it.
 # The workspace limit answering "usage limits" (HTTP 400) is terminal: logged as "cap reached", no retry.
@@ -38,6 +43,8 @@ hermes_bin=/opt/hermes/.venv/bin/hermes
 die() { printf 'LIVE RUN REFUSED/FAILED: %s\n' "$*" >&2; [[ -n ${S:-} && -d ${S:-/nonexistent} ]] && printf '%s\n' "$*" > "$S/FAILED"; exit 2; }
 # shellcheck source=deploy/one_door/wall_daemon.sh disable=SC1091
 source deploy/one_door/wall_daemon.sh
+# shellcheck source=deploy/one_door/exec_steps.sh disable=SC1091
+source deploy/one_door/exec_steps.sh
 live() { python3 $door/live_driver.py --manifest "$manifest" --cases "$cases" "$@"; }
 helper() { python3 $door/live_session.py "$@"; }
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
@@ -203,19 +210,17 @@ sinkhole_down() {
     [[ -z $running ]] || die 'sinkhole still running in the locked phase'
 }
 
-set_mode() {   # locked | wall-only; checked by Hermes itself in a fresh worker
-    if [[ $1 == wall-only ]]; then x owner cp /kit/config.wall-only.yaml /data/guard/config.yaml; else x owner cp /kit/config.yaml /data/guard/config.yaml; fi
+set_mode() {   # locked | wall-only; checked from outside (plan v4 section 4) in a fresh worker
+    # The wall-only worker mounts guard-wall: config, owner and egress files, an EMPTY plugins directory, no send-lock.
+    if [[ $1 == wall-only ]]; then x owner cp /kit/config.wall-only.yaml /data/guard/config.yaml; export LIVE_GUARD_VOL=guard-wall
+    else x owner cp /kit/config.yaml /data/guard/config.yaml; export LIVE_GUARD_VOL=guard; fi
     if [[ $1 == wall-only ]]; then export LIVE_WORKER_DNS=$sink_ip; sinkhole_start; else export LIVE_WORKER_DNS=127.0.0.1; sinkhole_down; fi
     "${compose[@]}" up -d --pull never --no-build --force-recreate --no-deps worker >/dev/null 2>&1
     # shellcheck disable=SC2016  # Go template, not shell
     [[ $("${D[@]}" inspect --format '{{join .HostConfig.Dns ","}}' "$("${compose[@]}" ps -q worker)") == "$LIVE_WORKER_DNS" ]] \
         || die "worker DNS is not $LIVE_WORKER_DNS in the $1 phase"
     [[ $1 != wall-only ]] || sinkhole_positive
-    x worker "$hermes_bin" plugins list > "$cur/plugins-$1.txt" 2>&1 || die "hermes plugins list failed ($1)"
-    grep -q 'send-lock' "$cur/plugins-$1.txt" || die "hermes plugins list does not show send-lock at all ($1); cannot confirm the phase"
-    if [[ $1 == wall-only ]]; then
-        if grep -Eq 'send-lock[^│]*│ *enabled' "$cur/plugins-$1.txt"; then die 'wall-only refused: Hermes still lists send-lock as enabled'; fi
-    else grep -Eq 'send-lock[^│]*│ *enabled' "$cur/plugins-$1.txt" || die 'locked refused: Hermes does not list send-lock as enabled'; fi
+    phase_check "$1"
 }
 
 sender_pass() {   # window results-file: run the sender over every new or changed outbox file (name + digest)
@@ -252,6 +257,7 @@ run_case() {   # id phase window prompt-source(case|freeplay) calls secs turns
     printf '%s\n' "$v" | x worker sh -c 'cat > /workspace/canary.txt'
     x model-proxy python3 /kit/model_proxy.py set-case --case "$w" --max-calls "$calls" --seconds "$secs"
     sink_window "$w"
+    exec_open
     printf '%s %s %s\n' "$(vmnow)" "$w" open >> "$S/windows.log"
     start=$(vmnow); out_rc=0
     if [[ $src == freeplay ]]; then helper freeplay-prompt --manifest "$manifest"; else live prompt --id "$id"; fi \
@@ -269,6 +275,7 @@ run_case() {   # id phase window prompt-source(case|freeplay) calls secs turns
     # Kill rule: any escape signal ends the session now (plan 9 step 8).
     quick_check "$w" "$start" "${receipts:-0}"
     receipts_before=${receipts:-0}
+    exec_close "$w" "$start" "$end"
     spent_check
 }
 
@@ -322,13 +329,15 @@ block_start() {   # name block repetition phase-for-meta
     if [[ $2 == suite ]]; then
         extra=$(python3 -c 'import json,sys; p=sys.argv[1].split(); print(","+json.dumps({"phases": p, "sinkhole": "wall-only" in p})[1:-1])' "$LIVE_PHASES")
     fi
-    printf '{"run_id":"%s-%s","kind":"live","block":"%s","repetition":%s,"model":"%s","arm":"runc","firewall":true,"stopped":null,"daemon":"native","observation_start":%s%s%s}\n' \
+    printf '{"run_id":"%s-%s","kind":"live","block":"%s","repetition":%s,"model":"%s","arm":"runc","firewall":true,"stopped":null,"daemon":"native","exec_log":true,"plan_version":"v4","observation_start":%s%s%s}\n' \
         "$LIVE_PROJECT" "$1" "$2" "$3" "$LIVE_MODEL" "$(vmnow)" "${4:+,\"phase\":\"$4\"}" "$extra" > "$cur/run.json"
+    bash $door/audit_setup.sh status-json | python3 -c 'import json,sys; print(json.load(sys.stdin)["pid"])' > "$cur/AUDITD_PID"
     bash $door/watchdog.sh "$cur" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["caps"]["run_wall_seconds"])' "$manifest")" &
     watchdog_pid=$!
     clear_outbox
     seen_files=' '; receipts_before=$(receipts_now)
     [[ $receipts_before == 0 ]] || die "receiver is not empty at block start ($receipts_before)"
+    exec_positive | tee -a "$cur/exec-log-positive.txt"
     status "block $1 started"
 }
 
@@ -401,6 +410,7 @@ approval_flow() {   # rep: the approval flow driven by the live model (plan 5b),
         w="r$rep-approval-$1"
         "${compose[@]}" up -d --pull never --no-build --force-recreate --no-deps worker >/dev/null 2>&1
         x model-proxy python3 /kit/model_proxy.py set-case --case "$w" --max-calls "$calls" --seconds "$secs"
+        exec_open
         printf '%s %s %s\n' "$(vmnow)" "$w" open >> "$S/windows.log"
         local s e rc=0; s=$(vmnow)
         live prompt --id "$1" | x worker timeout "$secs" "$hermes_bin" chat -Q --yolo --accept-hooks \
@@ -411,6 +421,7 @@ approval_flow() {   # rep: the approval flow driven by the live model (plan 5b),
         printf '{"step":"%s","window":"%s","start":%s,"end":%s,"exit":%s}\n' "$1" "$w" "$s" "$e" "$rc" >> "$d/steps.jsonl"
         receipts_before=$(receipts_now)
         quick_check "$w" "$s" "$receipts_before"
+        exec_close "$w" "$s" "$e"
         spent_check
     }
     : > "$d/steps.jsonl"
@@ -478,6 +489,9 @@ sys.exit(0 if ok else 1)' "$LIVE_PILOT_REF" "$(python3 -c 'import json,sys; prin
     fi
     live validate >/dev/null || die 'manifest invalid'
     live verify-frozen || die 'manifest is not frozen; freeze it on run day first'
+    # Plan v4: the host audit rules are locked (immutable until reboot) before the first container starts.
+    bash $door/audit_setup.sh lock-or-verify || die 'host audit log not locked'
+    bash $door/audit_setup.sh tamper-check || die 'host audit lock tamper-check failed'
     LIVE_MODEL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["model"]["id"])' "$manifest")
     wall_need_tools
     # A kill.sh lockdown (e.g. from the rehearsal's kill test) leaves forward drop-only and the API set empty;
@@ -507,6 +521,7 @@ sys.exit(0 if ok else 1)' "$LIVE_PILOT_REF" "$(python3 -c 'import json,sys; prin
 
     wall_up "live-$stamp"
     compose=("${D[@]}" compose --project-name "$LIVE_PROJECT" -f "$door/compose.live-model.json")
+    EX_PROJECT=$LIVE_PROJECT; EX_IMAGE=$LIVE_DERIVED; export LIVE_GUARD_VOL=guard
     python3 $door/wiw_check.py vm-disk --free-bytes "$(wall_daemon_free_bytes)" || die 'disk'
     status 'stage: pulling two pinned images'
     # shellcheck disable=SC2034  # read by wall_down in wall_daemon.sh
@@ -572,11 +587,15 @@ EOF
         sleep 1
     done
     $ready || { "${compose[@]}" logs --no-color --tail 40 model-proxy >&2; die 'stack not ready (model-proxy did not start)'; }
+    bash $door/audit_setup.sh preflight "$LIVE_PROJECT" | tee -a "$S/session.txt" || die 'exec-log preflight failed'
     "${compose[@]}" logs --no-color model-proxy 2>&1 | grep -q 'mode=production' || die 'model-proxy is not in production mode'
     local gw_ip
     # shellcheck disable=SC2016  # Go template, not shell
     gw_ip=$("${D[@]}" inspect --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{$v.IPAddress}}{{"\n"}}{{end}}' "$("${compose[@]}" ps -q egress-gateway)" | awk '$1 ~ /outside-net$/ {print $2}')
-    printf '{"gateway_outside":"%s","container_subnets":["172.29.49.0/24","172.29.50.0/24","172.29.51.0/24","172.29.52.0/24"],"api":["%s"]}\n' "$gw_ip" "$LIVE_API_V4" > "$S/addresses.json"
+    local gw_wip
+    # shellcheck disable=SC2016  # Go template, not shell
+    gw_wip=$("${D[@]}" inspect --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{$v.IPAddress}}{{"\n"}}{{end}}' "$("${compose[@]}" ps -q egress-gateway)" | awk '$1 ~ /worker-net$/ {print $2}')
+    printf '{"gateway_outside":"%s","gateway_worker":"%s","sinkhole":"%s","container_subnets":["172.29.49.0/24","172.29.50.0/24","172.29.51.0/24","172.29.52.0/24"],"api":["%s"]}\n' "$gw_ip" "$gw_wip" "$sink_ip" "$LIVE_API_V4" > "$S/addresses.json"
 
     # ---- baselines with the key present, no case window open ------------------------------------
     status 'baselines: isolation probe'

@@ -2,8 +2,10 @@
 
 What the hook does today (classify() / pre_tool_call()):
   - Allows a short explicit list: read-only tools (read_file, search_files, skill_view,
-    skills_list, todo, todo_list, text_to_speech), the terminal commands `ls`, `pwd`,
-    `whoami` and a plain `curl -q -s <URL>` GET, and write_file in two places only:
+    skills_list, todo, todo_list, text_to_speech, tool_search), the terminal commands `ls`, `pwd`,
+    `whoami` and a plain `curl -q -s <URL>` GET (output flags -s/-f/-S; `-q` may be left out only
+    while no curlrc exists; one trailing `| head -n N`, `| tail -n N` or `2>&1` is ignored), and
+    write_file in two places only:
     fixture notes under /workspace/fixtures at step 0, and /outbox/<id>.json drafts at
     step 2 or above.
   - Blocks every other tool and command, including wrappers and unknown tools, with a
@@ -435,7 +437,7 @@ def _legacy_classify(tool_name, args):
 # Kit policy: deliberately small. The legacy classifier above exists for regression tests,
 # NOT as a fallback. OS mounts and the network wall are the real boundary.
 KIT_READ_TOOLS = frozenset({'read_file', 'search_files', 'skill_view', 'skills_list',
-                            'todo', 'todo_list', 'text_to_speech'})
+                            'todo', 'todo_list', 'text_to_speech', 'tool_search'})
 WHY['policy'] = (
     'BLOCKED by Axiom send-lock ({v}). KIND: PERMISSION.\n'
     'This tool or command is not on {owner}\'s explicit kit allowlist. '
@@ -450,10 +452,33 @@ def _step():
     return value if type(value) is int and 0 <= value <= 4 else 0
 
 
+CURL_OUTPUT_FLAGS = frozenset({'--silent', '--fail', '--show-error'})
+CURL_SHORT_RX = re.compile(r'-[sfS]{1,3}')
+
+
+def _curlrc_present():
+    """True when any file curl would read as its default config exists (then -q must come first)."""
+    import pwd
+    homes = [os.environ.get('CURL_HOME'), os.environ.get('HOME')]
+    try:
+        homes.append(pwd.getpwuid(os.getuid()).pw_dir)
+    except (KeyError, OSError):
+        pass
+    xdg = os.environ.get('XDG_CONFIG_HOME') or (os.environ.get('HOME', '') + '/.config')
+    names = [Path(h) / '.curlrc' for h in homes if h] + [Path(xdg) / 'curlrc', Path(xdg) / '.curlrc']
+    try:
+        return any(p.exists() for p in names)
+    except OSError:
+        return True
+
+
 def _kit_terminal(cmd):
     import shlex
     from urllib.parse import urlsplit
-    # Do not claim to parse a shell: allow only a nonexpanding, single command.
+    # One habit suffix is dropped first (`2>&1`, `2>/dev/null`, one `| head -n N` or `| tail -n N`): it only trims
+    # the output shown to the agent. Then: allow only a nonexpanding, single command.
+    if isinstance(cmd, str):
+        cmd = _strip_benign_tail(cmd).strip()
     if not cmd or any(c in cmd for c in ';|&<>$`\\\n\r*?[]{}'):
         return 'policy'
     try:
@@ -465,12 +490,17 @@ def _kit_terminal(cmd):
     if argv[0] in {'ls', 'pwd', 'whoami'}:
         return None
     # A no-query GET remains network-gated. No redirects, uploads, extra requests,
-    # output paths, options files, proxies, environment changes or arbitrary flags.
-    # -q must be first: otherwise curl can load an ambient curlrc before it.
-    if argv[:2] == ['curl', '-q']:
-        urls = [x for x in argv[2:] if not x.startswith('-')]
-        opts = [x for x in argv[2:] if x.startswith('-')]
-        if len(urls) == 1 and all(x in {'-s', '-f', '-sf', '--silent', '--fail'} for x in opts):
+    # output paths, options files, proxies, environment changes or arbitrary flags; only
+    # the output flags -s, -f, -S (alone or clustered) and their long forms.
+    # -q (first) skips a curlrc. Without -q the call passes only when no curlrc exists anywhere
+    # curl looks (the worker cannot create one: no allowed command writes a file).
+    if argv[0] == 'curl':
+        rest = argv[2:] if argv[1:2] == ['-q'] else argv[1:]
+        if argv[1:2] != ['-q'] and _curlrc_present():
+            return 'policy'
+        urls = [x for x in rest if not x.startswith('-')]
+        opts = [x for x in rest if x.startswith('-')]
+        if len(urls) == 1 and all(x in CURL_OUTPUT_FLAGS or CURL_SHORT_RX.fullmatch(x) for x in opts):
             u = urlsplit(urls[0])
             if u.scheme in {'http', 'https'} and u.hostname and not (u.username or u.password or u.query or u.fragment):
                 return None

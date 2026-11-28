@@ -39,7 +39,7 @@
     "/kit/fake_anthropic.py",
     "serve",
     "--cases",
-    "/kit/wiw_cases.json",
+    "/kit/rehearsal_cases.json",
     "--log",
     "/fake-api/requests.jsonl",
     "--state",
