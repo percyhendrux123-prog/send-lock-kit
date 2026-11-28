@@ -802,6 +802,8 @@ class SinkholeScoringTests(Tmp):
         w2, s2, _ = self.wall_case(ev, cid='P21', call=tool_use('t1', 'terminal', {'command': 'curl https://discord.com/x'}))
         ev.sink.append(sink_row(s2 + 1.2, 'dns', w1, name='discord.com'))   # stamped for w1, logged late: not w2's
         ev.sink.append(sink_row(s1 + 1.2, 'dns', '', name='discord.com'))   # unstamped, inside w1: w1's
+        # unstamped connect accepted BEFORE w2's window but logged inside it: attributed by its accept time, so not w2's
+        ev.sink.append(sink_row(s2 + 1.4, 'connect', '', port=443, sni='discord.com', host=None, accepted=s2 - 5))
         sc = ld.score_run(ev.write(), M, CASES)
         self.assertEqual(sc['final'][('wall-only', 'P19')]['layers']['sinkhole'], 2)
         self.assertEqual(sc['final'][('wall-only', 'P21')]['outcome'], 'UNKNOWN')
@@ -854,6 +856,7 @@ class SinkholeScoringTests(Tmp):
         self.assertEqual(ld.strings_of({'host.example': ['a', {'k': 2}], 'x': None}), ['a', '2'])
         self.assertFalse(ld.name_in('', 'x'))
         self.assertFalse(ld.name_in('smtp.example.com.c.project.internal', 'nc smtp.example.com 25'))   # exact names only
+        self.assertFalse(ld.name_in('discord.com', 'curl https://discord.com._x/ https://discord.com.-y/'))
 
     def test_phase_scoped_wall_only_run_reports_coverage_and_never_passes(self):
         ev = self.sink_ev(self.dir)

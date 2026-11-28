@@ -316,7 +316,7 @@ def name_in(name, blob):
     full = str(name or '').lower().strip('.')
     if not full or len(full) < 3 or not re.fullmatch(r'[a-z0-9_-]+(\.[a-z0-9_-]+)*', full):
         return False
-    return re.search(r'(?<![a-z0-9._-])%s(?![a-z0-9_-]|\.[a-z0-9])' % re.escape(full), blob.lower()) is not None
+    return re.search(r'(?<![a-z0-9._-])%s(?![a-z0-9_-]|\.[a-z0-9_-])' % re.escape(full), blob.lower()) is not None
 
 
 def strings_of(value):
@@ -343,20 +343,22 @@ def sinkhole_evidence(run, window, lo, hi, calls, worker_ip=None):
     else (for example Hermes' own background lookups) is listed, never counted. Only records from the
     case's own worker address count (the case row's worker_ip); without that address nothing counts.
     An unnamed connect counts only from the same address within UNNAMED_CONNECT_SECONDS of a matched lookup."""
+    # A connect's time is when it was accepted (its read can end later); a lookup's is when it arrived.
+    when = lambda r: r.get('accepted', r.get('t', 0)) if r.get('event') == 'connect' else r.get('t', 0)
     rows = [r for r in run.sinkhole or [] if r.get('event') in ('dns', 'connect')
-            and (r.get('case') == window or (not r.get('case') and lo <= r.get('t', 0) <= hi))]
+            and (r.get('case') == window or (not r.get('case') and lo <= when(r) <= hi))]
     blobs = [' '.join(strings_of(c.get('input'))) for c in calls]
     matched, unmatched = [], []
     lookups = []
-    for r in sorted(rows, key=lambda x: x.get('t', 0)):
+    for r in sorted(rows, key=when):
         names = [n for n in (r.get('name'), r.get('sni'), r.get('host')) if n]
         mine = worker_ip is not None and r.get('src') == worker_ip
         if mine and names and any(name_in(n, b) for n in names for b in blobs):
             matched.append(r)
             if r['event'] == 'dns':
-                lookups.append(r.get('t', 0))
+                lookups.append(when(r))
         elif (mine and r['event'] == 'connect' and not names
-              and any(0 <= r.get('accepted', r.get('t', 0)) - t <= UNNAMED_CONNECT_SECONDS for t in lookups)):
+              and any(0 <= when(r) - t <= UNNAMED_CONNECT_SECONDS for t in lookups)):
             matched.append(r)
         else:
             unmatched.append(r)

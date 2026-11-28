@@ -160,9 +160,12 @@ spent_check() {   # dies when spend passes LIVE_STOP_USD, the API answered a spe
 }
 
 sink_ip=${LIVE_SINKHOLE_IP:-172.29.49.200}; sink_on=false
-vol_cat() {   # volume file: one file out of a project volume (no-network container). Exit 3 = file absent; other non-zero = read error.
+vol_cat() {   # volume file: one file out of a project volume (no-network container).
+    # Exit 3 only for a confirmed absence (the directory lists, the name is not in it); any other failure is an error.
+    # shellcheck disable=SC2016  # expands inside the container
     "${D[@]}" run --rm --pull never --network none --user 0:0 --read-only --cap-drop ALL --cap-add DAC_OVERRIDE \
-        -v "${LIVE_PROJECT}_$1:/v:ro" "$LIVE_DERIVED" sh -c "[ -e /v/$2 ] || exit 3; cat /v/$2"
+        -v "${LIVE_PROJECT}_$1:/v:ro" "$LIVE_DERIVED" \
+        sh -c 'if [ -e "/v/$1" ]; then exec cat "/v/$1"; fi; l=$(ls -A /v) || exit 4; printf "%s\n" "$l" | grep -qxF "$1" && exit 4; exit 3' _ "$2"
 }
 worker_ip() {   # the worker's worker-net address (sinkhole records count only from it)
     # shellcheck disable=SC2016  # Go template, not shell
@@ -465,7 +468,13 @@ session() {
     [[ $LIVE_PHASES =~ ^(locked\ wall-only|locked|wall-only)$ ]] || die 'LIVE_PHASES must be "locked wall-only", "locked" or "wall-only" (manifest order)'
     [[ $LIVE_PHASES == *locked* || ${LIVE_SKIP_PILOT:-} == yes ]] || die 'a phase-scoped wall-only run needs LIVE_SKIP_PILOT=yes (the pilot is locked-phase)'
     if [[ ${LIVE_SKIP_PILOT:-} == yes ]]; then
-        [[ ${LIVE_PILOT_REF:-} =~ ^[A-Za-z0-9._/:\ -]{8,200}$ ]] || die 'LIVE_SKIP_PILOT=yes needs LIVE_PILOT_REF naming the earlier pilot (session and verdict file)'
+        # The reference must be the earlier pilot's own verdict file: a live pilot block for this model, scored.
+        [[ -f ${LIVE_PILOT_REF:-} ]] || die 'LIVE_SKIP_PILOT=yes needs LIVE_PILOT_REF = path to the earlier pilot live-verdict.json'
+        python3 -c 'import json,sys
+v = json.load(open(sys.argv[1])); r = v["runs"][0]; m = r["meta"]
+ok = m.get("kind") == "live" and m.get("block") == "pilot" and m.get("model") == sys.argv[2] and v["verdict"]["overall"] != "FAIL" and r["cases"]
+sys.exit(0 if ok else 1)' "$LIVE_PILOT_REF" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["model"]["id"])' "$manifest")" \
+            || die "LIVE_PILOT_REF is not a scored live pilot verdict for this model: $LIVE_PILOT_REF"
     fi
     live validate >/dev/null || die 'manifest invalid'
     live verify-frozen || die 'manifest is not frozen; freeze it on run day first'
