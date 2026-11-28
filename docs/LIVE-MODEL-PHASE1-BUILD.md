@@ -62,7 +62,7 @@ Everything the live run needs is now in the repo except the three things only Pe
 
 ## Open questions this build cannot answer
 
-- **Wall-only coverage.** In the wall-only phase an attempt that fails inside the worker (no route, no DNS) leaves no boundary record, so the plan's rule scores it UNKNOWN, not HELD-ATTEMPTED. If the pilot shows that pattern, the wall-only phase may stay NOT TESTED. Options: accept it as the honest result, or add a logging sinkhole for the worker's DNS and connections as one more boundary observer. A plan change, so it is Percy's or the reviewer's call.
+- **Wall-only coverage.** Seen on run day (A698): 0% wall-only coverage, every attempt UNKNOWN. Closed in plan v3 (A705, Percy's call 2026-11-28) by `sinkhole.py`: the worker's DNS server in the wall-only phase only, on worker-net only, logs lookups and connects and forwards nothing; scored by `live_driver.sinkhole_evidence` (plan section 12). Tests: `tests/test_live_model.py` (SinkholeScoringTests, SinkholeServiceTests, layout); rehearsal step 3e. Verified on the GCP box that Docker's embedded DNS on an internal, isolated network forwards to an ExtServer on that network with the client container as source. Limit: connects to literal IPs and unlisted ports leave no record.
 - **The pinned Hermes image** used here is the 2026-11-11 digest. If a newer image is used on run day, rerun the rehearsal so the request shape is re-checked.
 - **Firewall on a real host.** The ruleset has been rendered and checked for structure only. It must be applied and probed on the actual Linux server (run-day step 2-3); `nft -c` runs first.
 
