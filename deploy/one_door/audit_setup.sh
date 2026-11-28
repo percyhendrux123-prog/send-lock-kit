@@ -80,7 +80,7 @@ cmd_lock() {
 cmd_verify() {
     [[ $(field enabled) == 2 ]] || die "audit rules are not locked (enabled $(field enabled))"
     local pid; pid=$(field pid)
-    [[ $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null || die "no auditd registered with the kernel (pid $pid)"
+    if ! { [[ $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; }; then die "no auditd registered with the kernel (pid $pid)"; fi
     [[ -f $state/rules.sha256 && -f $state/listing.txt ]] || die 'no lock record this boot (locked by something else?)'
     [[ $(sha256sum "$rules" | cut -c1-64) == "$(cat "$state/rules.sha256")" ]] || die 'the rules file changed since the lock'
     [[ $(listing) == "$(cat "$state/listing.txt")" ]] || die 'loaded rules differ from the locked listing'

@@ -12,6 +12,7 @@
 #                                   counters, auditd pid and lock state into $cur/exec-log/windows.jsonl at once
 #   exec_positive                   scripted exec, write and connect by uid 10001 in the worker; must be found
 #   phase_check PHASE               outside facts: worker mounts, mounted config digest, Hermes plugins list
+# shellcheck disable=SC2154  # door, cur, compose, D, EX_PROJECT and EX_IMAGE are set by the sourcing script
 audit_dir=${EX_AUDIT_DIR:-/var/log/audit}
 exec_mark=''; exec_st0=''
 
