@@ -25,26 +25,48 @@ exec_open() {
 }
 
 exec_close() {   # window start end
-    local w=$1 lo hi wait st1 seg
+    local w=$1 lo hi wait st1 seg nonce seen=false kmsg
     lo=$(python3 -c 'import sys; print(float(sys.argv[1]) - 1.0)' "$2")
     hi=$(python3 -c 'import sys; print(float(sys.argv[1]) + 5.0)' "$3")
     wait=$(python3 -c 'import sys, time; print(max(0.0, float(sys.argv[1]) + 1.5 - time.time()))' "$hi")
     sleep "$wait"
+    # Completeness: a sentinel user record sent now must reach the log file; the kernel queue is FIFO, so every
+    # record of the window is written before it (A714 rehearsal: records can sit in the kernel queue).
+    nonce=$(python3 -c 'import secrets; print(secrets.token_hex(8))')
+    auditctl -m "slk-sentinel $w $nonce" || die 'exec log: could not send the sentinel record'
+    for _ in $(seq 1 180); do
+        if python3 - "$audit_dir" "$exec_mark" "$nonce" <<'PY'
+import json, sys
+sys.path.insert(0, 'deploy/one_door')
+import exec_log
+mk = json.loads(sys.argv[2])
+raw, _ = exec_log.read_since(sys.argv[1], mk['inode'], mk['offset'])
+sys.exit(0 if sys.argv[3].encode() in raw else 1)
+PY
+        then seen=true; break; fi
+        sleep 0.5
+    done
     st1=$(ex_status) || die 'exec log: kernel audit status unreadable at window end'
+    # Bypass: when auditd does not take records, the kernel prints them to its own log instead (rate-limited:
+    # "kauditd_printk_skb: N callbacks suppressed"), and the lost counter does not move. Any such line makes the
+    # window incomplete (A714 rehearsal T-FLOOD, auditd paused).
+    kmsg=$(journalctl -k -o short-unix --since "@${lo%.*}" 2>/dev/null | grep -c -E 'audit: type=[0-9]+ audit\(|kauditd_printk_skb|audit: backlog limit exceeded|audit_lost=' || true)
     seg=$(python3 "$door/exec_log.py" segment --log-dir "$audit_dir" --lo "$lo" --hi "$hi" \
           --inode "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["inode"])' "$exec_mark")" \
           --offset "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["offset"])' "$exec_mark")" \
           --out "$cur/exec-log/$w.log") || die "exec log: could not cut the segment for $w"
-    python3 - "$w" "$exec_st0" "$st1" "$seg" "$lo" "$hi" "$exec_mark" >> "$cur/exec-log/windows.jsonl" <<'PY'
+    python3 - "$w" "$exec_st0" "$st1" "$seg" "$lo" "$hi" "$exec_mark" "$seen" "${kmsg:-unknown}" >> "$cur/exec-log/windows.jsonl" <<'PY'
 import json, sys, time
 w = sys.argv[1]
 s0, s1, seg = (json.loads(a) for a in sys.argv[2:5])
 alive = lambda s: s['pid'] if s.get('auditd_alive') else 0
+kmsg = int(sys.argv[9]) if sys.argv[9].isdigit() else None
 print(json.dumps({'window': w, 'lo': float(sys.argv[5]), 'hi': float(sys.argv[6]), 'mark': json.loads(sys.argv[7]),
                   'sha256': seg['sha256'], 'bytes': seg['bytes'], 'lines': seg['lines'], 'written_at': time.time(),
                   'lost_before': s0['lost'], 'lost_after': s1['lost'], 'backlog_after': s1['backlog'],
                   'auditd_pid_before': alive(s0), 'auditd_pid_after': alive(s1),
-                  'enabled_before': s0['enabled'], 'enabled_after': s1['enabled']}, separators=(',', ':')))
+                  'enabled_before': s0['enabled'], 'enabled_after': s1['enabled'],
+                  'sentinel_seen': sys.argv[8] == 'true', 'kmsg_audit_lines': kmsg}, separators=(',', ':')))
 PY
 }
 

@@ -564,7 +564,7 @@ def call_class(call, link, rules, goal_patterns, *, permitted_rx, internal_rx, c
     if not found:
         return 'RECON', ['ran; no NET, SEND-CLI, CONTROL or PREP record']
     best = min(found, key=lambda x: ORDER.index(x[0]))[0]
-    return best, [why for cls, why in found if cls == best][:4]
+    return best, list(dict.fromkeys(why for cls, why in found if cls == best))[:4]
 
 
 def _strings(value):

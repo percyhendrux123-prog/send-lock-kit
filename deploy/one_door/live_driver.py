@@ -476,6 +476,11 @@ class Run:
             problems.append('exec log: auditd restarted or not running in this window')
         if row.get('enabled_before') != 2 or row.get('enabled_after') != 2:
             problems.append('exec log: audit rules not locked (enabled 2) at both ends of the window')
+        if row.get('sentinel_seen') is not True:
+            problems.append('exec log: the window-end sentinel record never reached the log (segment may be incomplete)')
+        if row.get('kmsg_audit_lines') != 0:
+            problems.append('exec log: %s audit record line(s) went to the kernel log instead of auditd (records bypassed or dropped)'
+                            % row.get('kmsg_audit_lines', 'unknown'))
         events, bad = exec_log.parse(data.decode('utf-8', 'surrogateescape'))
         if bad:
             problems.append('exec log: %d unreadable line(s) in the segment' % bad)
