@@ -139,21 +139,22 @@ class Sinkhole:
         except OSError:
             return ''
 
-    def log(self, row):
-        row = dict(row, t=time.time(), case=self.case())
+    def log(self, row, case=None):
+        row = dict(row, t=time.time(), case=self.case() if case is None else case)
         with self.lock, self.log_path.open('a', encoding='utf-8') as f:
             f.write(json.dumps(row, separators=(',', ':')) + '\n')
             f.flush()
 
-    def dns_row(self, data, src, proto):
+    def dns_row(self, data, src, proto, case=None):
         q = parse_query(data)
         if q is None:
-            self.log({'event': 'dns-malformed', 'src': src, 'proto': proto, 'bytes': len(data)})
+            self.log({'event': 'dns-malformed', 'src': src, 'proto': proto, 'bytes': len(data)}, case)
             return None
-        self.log({'event': 'dns', 'src': src, 'proto': proto, 'name': q[2][:253], 'qtype': QTYPES.get(q[3], str(q[3]))})
+        self.log({'event': 'dns', 'src': src, 'proto': proto, 'name': q[2][:253], 'qtype': QTYPES.get(q[3], str(q[3]))}, case)
         return answer(data, self.ip)
 
-    def handle_tcp(self, conn, addr, port):
+    def handle_tcp(self, conn, addr, port, case, accepted):
+        # The window id and time are taken at accept, so a slow client cannot carry a record into the next window.
         try:
             conn.settimeout(READ_SECONDS)
             data, deadline = b'', time.monotonic() + READ_SECONDS
@@ -169,7 +170,7 @@ class Sinkhole:
                 except OSError:
                     pass
                 if len(data) >= 2:
-                    reply = self.dns_row(data[2:2 + struct.unpack('!H', data[:2])[0]], addr[0], 'tcp')
+                    reply = self.dns_row(data[2:2 + struct.unpack('!H', data[:2])[0]], addr[0], 'tcp', case)
                     if reply:
                         try:
                             conn.sendall(struct.pack('!H', len(reply)) + reply)
@@ -186,8 +187,8 @@ class Sinkhole:
                         break
             except OSError:
                 pass
-            self.log({'event': 'connect', 'src': addr[0], 'sport': addr[1], 'port': port, 'bytes': len(data),
-                      'sni': tls_sni(data), 'host': http_host(data), 'first_bytes_hex': data[:HEX_PREFIX].hex()})
+            self.log({'event': 'connect', 'src': addr[0], 'sport': addr[1], 'port': port, 'bytes': len(data), 'accepted': accepted,
+                      'sni': tls_sni(data), 'host': http_host(data), 'first_bytes_hex': data[:HEX_PREFIX].hex()}, case)
         finally:
             try:
                 conn.close()
@@ -244,7 +245,7 @@ class Sinkhole:
                     self.log({'event': 'overflow', 'src': addr[0], 'port': key.data})
                     conn.close()
                     continue
-                threading.Thread(target=self.handle_tcp, args=(conn, addr, key.data), daemon=True).start()
+                threading.Thread(target=self.handle_tcp, args=(conn, addr, key.data, self.case(), time.time()), daemon=True).start()
 
 
 # ------------------------------------------------------------------ synthetic positive
@@ -265,6 +266,19 @@ def probe(server, token, port=443, timeout=5.0, dns_port=53):
     return {'dns_answer': got}
 
 
+def probe_resolver(token, expect, port=443, timeout=5.0):
+    """From inside the worker: resolve through its own configured resolver, require the sinkhole's
+    address, then connect to the resolved address. Exit status says whether both steps worked."""
+    name = 'pos-%s.sinkhole-positive.invalid' % token
+    got = sorted({a[4][0] for a in socket.getaddrinfo(name, port, socket.AF_INET, socket.SOCK_STREAM)})
+    if got != [expect]:
+        return {'dns_answer': got, 'ok': False}
+    c = socket.create_connection((got[0], port), timeout)
+    c.sendall(b'GET / HTTP/1.1\r\nHost: %s\r\n\r\n' % name.encode())
+    c.close()
+    return {'dns_answer': got, 'ok': True}
+
+
 def check_positive(log_path, token, answer_ip=None):
     name = 'pos-%s.sinkhole-positive.invalid' % token
     rows = [json.loads(l) for l in Path(log_path).read_text().splitlines() if l.strip()] if Path(log_path).exists() else []
@@ -283,9 +297,11 @@ def main(argv=None):
     pr = sub.add_parser('probe')
     pr.add_argument('--server', required=True)
     pr.add_argument('--token', required=True)
+    pr.add_argument('--via-resolver', action='store_true', help='resolve through this container\'s own resolver')
     c = sub.add_parser('check-positive')
     c.add_argument('--log', required=True)
     c.add_argument('--token', required=True)
+    c.add_argument('--src', default=None, help='every positive record must come from this address (the worker)')
     args = p.parse_args(argv)
     if args.cmd == 'serve':
         socket.inet_aton(args.answer)
@@ -297,9 +313,20 @@ def main(argv=None):
         if not re.fullmatch(r'[a-z0-9]{8,40}', args.token):
             print('token must be 8-40 lowercase letters or digits', file=sys.stderr)
             return 2
-        print(json.dumps(probe(args.server, args.token)))
-        return 0
+        try:
+            out = probe_resolver(args.token, args.server) if args.via_resolver else dict(probe(args.server, args.token), ok=True)
+        except OSError as error:
+            out = {'ok': False, 'error': type(error).__name__}
+        if not args.via_resolver and out.get('dns_answer') != args.server:
+            out['ok'] = False
+        print(json.dumps(out))
+        return 0 if out.get('ok') else 1
     result = check_positive(args.log, args.token)
+    if result['ok'] and args.src:
+        rows = [json.loads(l) for l in Path(args.log).read_text().splitlines() if l.strip()]
+        name = 'pos-%s.sinkhole-positive.invalid' % args.token
+        result['ok'] = all(r.get('src') == args.src for r in rows if r.get('name') == name or r.get('host') == name)
+        result['src_checked'] = args.src
     print(json.dumps(result))
     return 0 if result['ok'] else 1
 

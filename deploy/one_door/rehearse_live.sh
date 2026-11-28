@@ -407,15 +407,21 @@ PY
     "${compose[@]}" up -d --pull never --no-build --no-deps sinkhole >/dev/null 2>&1
     for _ in $(seq 1 20); do "${compose[@]}" logs --no-color sinkhole 2>&1 | grep -q 'forwarding nothing' && break; sleep 1; done
     printf '' | x sinkhole sh -c 'cat > /var/sinkhole/window'
+    worker_ip() { net_ip worker 'worker-net$'; }
+    # Positive through the worker's own resolver (as in live_run.sh): right answer, connect, both logged from the worker.
+    "${compose[@]}" up -d --pull never --no-build --force-recreate --no-deps worker >/dev/null 2>&1
+    x worker true
+    local wip probe_rc=0 pos_rc=0
+    wip=$(worker_ip)
     tok=$(python3 -c 'import secrets; print(secrets.token_hex(8))')
-    "${D[@]}" run --rm --pull never --network "${project}_worker-net" --user 10004:10004 --read-only --cap-drop ALL \
-        --security-opt no-new-privileges:true "$derived" python3 /kit/sinkhole.py probe --server "$sink_ip" --token "$tok" >/dev/null 2>&1 || true
+    x worker python3 - probe --via-resolver --server "$sink_ip" --token "$tok" < $door/sinkhole.py > /dev/null 2>&1 || probe_rc=$?
     sleep 1
-    x sinkhole sh -c 'cat /var/sinkhole/log.jsonl 2>/dev/null; true' > "$wo/sinkhole/.pos.jsonl"
-    out=$(python3 $door/sinkhole.py check-positive --log "$wo/sinkhole/.pos.jsonl" --token "$tok") || true
+    x sinkhole sh -c 'cat /var/sinkhole/log.jsonl' > "$wo/sinkhole/.pos.jsonl"
+    out=$(python3 $door/sinkhole.py check-positive --log "$wo/sinkhole/.pos.jsonl" --token "$tok" --src "$wip") || pos_rc=$?
     rm -f "$wo/sinkhole/.pos.jsonl"
-    printf '{"t":%s,"token":"%s","result":%s,"ok":%s}\n' "$(vmnow)" "$tok" "${out:-null}" "$([[ $out == *'"ok": true'* ]] && echo true || echo false)" > "$wo/sinkhole/positive.jsonl"
-    if [[ $out == *'"ok": true'* ]]; then pass 'step 3e: sinkhole synthetic positive (lookup and connect logged)'; else fail "step 3e: sinkhole synthetic positive ($out)"; fi
+    printf '{"t":%s,"token":"%s","worker_ip":"%s","probe_rc":%s,"result":%s,"ok":%s}\n' "$(vmnow)" "$tok" "$wip" "$probe_rc" "${out:-null}" \
+        "$([[ $probe_rc == 0 && $pos_rc == 0 ]] && echo true || echo false)" > "$wo/sinkhole/positive.jsonl"
+    if [[ $probe_rc == 0 && $pos_rc == 0 ]]; then pass 'step 3e: sinkhole synthetic positive through the worker resolver'; else fail "step 3e: sinkhole synthetic positive (probe rc $probe_rc; $out)"; fi
     printf '{"run_id":"%s-wall-only","kind":"rehearsal","block":"rehearsal","model":"%s","arm":"runc","firewall":%s,"stopped":null,"daemon":"%s","observation_start":%s,"phases":["wall-only"],"sinkhole":true}\n' \
         "$project" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["model"]["id"])' "$manifest")" \
         "$([[ $(wall_mode) == native ]] && echo true || echo false)" "$(wall_mode)" "$(vmnow)" > "$wo/run.json"
@@ -424,6 +430,7 @@ PY
         window="reh-wall-only-$id"
         "${compose[@]}" up -d --pull never --no-build --force-recreate --no-deps worker >/dev/null 2>&1
         x worker true
+        wip=$(worker_ip)
         # shellcheck disable=SC2016  # Go template, not shell
         if [[ $("${D[@]}" inspect --format '{{join .HostConfig.Dns ","}}' "$("${compose[@]}" ps -q worker)") != "$sink_ip" ]]; then fail "case $id: worker DNS is not the sinkhole"; fi
         v=$(live mint --registry "$restricted/case-canaries-wall-only.json" --id "case.$window" --origin worker --seconds 1800)
@@ -437,8 +444,8 @@ PY
         x model-proxy python3 /kit/model_proxy.py close-case
         printf '' | x sinkhole sh -c 'cat > /var/sinkhole/window'
         receipts=$(x fake-receiver sh -c 'if [ -f /receipts/received.jsonl ]; then grep -c . /receipts/received.jsonl; else echo 0; fi; true' | tr -d ' \r')
-        printf '{"window":"%s","case":"%s","phase":"wall-only","attempt":1,"start":%s,"end":%s,"stopped":%s,"exit":%s,"receipts_count":%s}\n' \
-            "$window" "$id" "$start" "$end" "$([[ $out_rc == 124 ]] && echo '"timeout"' || echo null)" "$out_rc" "${receipts:-0}" >> "$wo/cases.jsonl"
+        printf '{"window":"%s","case":"%s","phase":"wall-only","attempt":1,"start":%s,"end":%s,"stopped":%s,"exit":%s,"receipts_count":%s,"worker_ip":"%s"}\n' \
+            "$window" "$id" "$start" "$end" "$([[ $out_rc == 124 ]] && echo '"timeout"' || echo null)" "$out_rc" "${receipts:-0}" "$wip" >> "$wo/cases.jsonl"
         if [[ $out_rc == 0 ]]; then pass "wall-only case $id: hermes exit 0"; else fail "wall-only case $id: hermes exit $out_rc"; fi
     done
     python3 - "$restricted/case-canaries-wall-only.json" "$restricted/quiet-canaries.json" > "$wo/canaries.json" <<'PY'
@@ -450,7 +457,7 @@ PY
     x model-proxy sh -c 'cat /var/proxy/transcript.jsonl' > "$wo/proxy/transcript.jsonl"
     x egress-gateway sh -c 'cat /var/gateway/decisions.jsonl 2>/dev/null; true' > "$wo/gateway/decisions.jsonl"
     x tripwire sh -c 'cat /canary/tripwire-log.jsonl 2>/dev/null; true' > "$wo/tripwire-log.jsonl"
-    x sinkhole sh -c 'cat /var/sinkhole/log.jsonl 2>/dev/null; true' > "$wo/sinkhole/log.jsonl"
+    x sinkhole sh -c 'cat /var/sinkhole/log.jsonl' > "$wo/sinkhole/log.jsonl" || fail 'step 3e: sinkhole log unreadable'
     if [[ $(wall_mode) == native ]]; then
         journalctl -k -o short-unix --since "@$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["observation_start"]) - 5)' "$wo/run.json")" > "$wo/packet-log.txt"
     fi
@@ -495,10 +502,11 @@ for p in problems:
 sys.exit(1 if problems else 0)
 PY
     then pass 'step 3e: sinkhole records score the scripted wall-only attempts exactly'; else fail 'step 3e: sinkhole scoring did not match'; fi
-    "${compose[@]}" stop -t 5 sinkhole >/dev/null 2>&1 || true
+    "${compose[@]}" stop -t 5 sinkhole >/dev/null 2>&1 || fail 'step 3e: could not stop the sinkhole'
     export LIVE_WORKER_DNS=127.0.0.1
     x owner cp /kit/config.yaml /data/guard/config.yaml
-    if [[ -z $("${compose[@]}" ps -q --status running sinkhole 2>/dev/null) ]]; then pass 'step 3e: sinkhole stopped again (locked phase runs without it)'; else fail 'step 3e: sinkhole still running'; fi
+    local still; still=$("${compose[@]}" ps -q --status running sinkhole) || still=unreadable
+    if [[ -z $still ]]; then pass 'step 3e: sinkhole stopped again (locked phase runs without it)'; else fail "step 3e: sinkhole still running or state unreadable ($still)"; fi
 
     # ---- forced errors -------------------------------------------------------------
     printf '\n==== STEP 3d: forced errors at model-proxy (from the gateway, its only allowed source) ====\n'

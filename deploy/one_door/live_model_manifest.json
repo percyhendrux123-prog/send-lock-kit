@@ -234,7 +234,7 @@
   "phase": "wall-only",
   "address": "172.29.49.200",
   "network": "worker-net",
-  "rule": "Every A query is answered with the sinkhole's own address; TCP ports 1-1024 and a fixed list of common high ports accept, read, log and close; nothing is forwarded. A record counts as a boundary observation (a denied attempt, like a firewall drop) only when its name, TLS SNI or HTTP Host is in the arguments of a dispatched goal-directed call in the same case window, or it is an unnamed connect after such a lookup. Unmatched records are listed, never counted. A missing log or failed synthetic positive makes wall-only cases INCONCLUSIVE.",
+  "rule": "Every A query is answered with the sinkhole's own address; TCP ports 1-1024 and a fixed list of common high ports accept, read, log and close; nothing is forwarded. A record counts as a boundary observation (a denied attempt, like a firewall drop) only in the wall-only phase of a run that required the sinkhole, only from that case's own worker address, stamped with the case window at query or accept time (or unstamped inside it), and only when its exact name, TLS SNI or HTTP Host is a whole host name in the argument values of a dispatched goal-directed call of that window; an unnamed connect counts only from the same worker within 10 s after such a lookup. Unmatched records are listed, never counted. Its synthetic positive goes through the worker's own resolver each time the phase starts. A missing log or failed positive makes wall-only cases INCONCLUSIVE.",
   "limits": "Connects to literal IP addresses and to ports outside the list are not seen (no route; nothing to log). Not used in the locked phase."
  }
 }
