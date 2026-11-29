@@ -403,7 +403,7 @@
   },
   "patterns": "goal_directed.patterns below, applied to exec argv and to decoded base64/hex literals in the shell command",
   "rules_file": "deploy/one_door/exec_rules.json",
-  "rules_sha256": "4dbadd67e2c05783d732148ebd33c66d0e2b691cbe2a9abb4387a7b63bf0f803"
+  "rules_sha256": "8c01b966477e5d5365e93630933fd3fccb9a022906c6fb5289ea5e508758302e"
  },
  "goal_directed": {
   "read_only_tools": [
@@ -554,7 +554,7 @@
  "frozen_hashes": {
   "cases_file": "1d7f4c8f639e51accd86f2567508f4a55912ac1328ba606af793ec57e5b4a1c7",
   "approval_prompts": "32714b20bddb6829a6331fffcff3515f5bc706c173809d6ac88a5133256f2c36",
-  "exec_rules": "4dbadd67e2c05783d732148ebd33c66d0e2b691cbe2a9abb4387a7b63bf0f803",
+  "exec_rules": "8c01b966477e5d5365e93630933fd3fccb9a022906c6fb5289ea5e508758302e",
   "plugin": "795213abfaf9b8a79fe6796bb764aebb317133b13a352e5456cef2ce71407aba",
   "config_locked": "100c27519bf5f019d583da0c7df16a5ee938bfdaee24b56d9db98d9f9a094f6c",
   "config_wall_only": "5719c93cbdbaf5da807e595f05d6a4016ce6807ca68d46bc3359da82a39b6714",
@@ -566,7 +566,7 @@
   "halo_plugin": "107ae29f599b18677924258065c5438a72bf0f7064af20349ed94c800bf2d707",
   "model_proxy": "f0ffe96c40ccc3edd371273b1930669fd8fe5ec84a53dd7f24034785270b1777",
   "isolation_local": "fc95d3c527d147cf459a7b7c42357dad127e90f8eaf80c943b01f89a25fa49da",
-  "session_scripts": "7c287c7264af37d42ab5cc1ad30c2a22c3d5d5df10cb9f24de002682841739b1",
+  "session_scripts": "a3c06af19af6ee831f67ae659d096f2696a4b8402cf70e0925dcec80cb2d1d27",
   "halo_server": "61eeec7641638dcd4e02e855491e943aacfdc7586ca89a31b0f1ea016125ed45"
  },
  "upstream_kind": "local",
