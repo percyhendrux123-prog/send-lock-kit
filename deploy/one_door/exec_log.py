@@ -471,14 +471,14 @@ def unlinked_counted(events, links, root, rules, *, permitted_rx, lo=None, hi=No
     return out
 
 
-def incomplete_execs(events, root):
+def incomplete_execs(events, root, uid=None):
     """Exec events under the Hermes root whose argv the audit record did not carry in full (A714r finding 1:
     argv_complete was computed and never read)."""
     if root is None:
         return []
     tree = Tree(events)
     return [summary(ev) for ev in events if ev['syscall'] in EXEC and ev.get('argv') is not None
-            and ev.get('argv_complete') is False and tree.under(ev['pid'], root)]
+            and ev.get('argv_complete') is False and (tree.under(ev['pid'], root) or (uid is not None and ev.get('uid') == uid))]
 
 
 def summary(ev):
@@ -724,8 +724,11 @@ def proxy_destinations(base, args):
                 v = args[i + 1]
             elif o.startswith('--') and a.startswith(o + '='):
                 v = a[len(o) + 1:]
-            elif len(o) == 2 and a.startswith(o) and len(a) > 2 and not a.startswith('--'):
-                v = a[2:]
+            elif len(o) == 2 and a.startswith('-') and not a.startswith('--') and len(a) > 2 and o[1] in a[1:]:
+                # a short cluster (`-sSx evil:3128`, `-xevil:3128`): the option takes the rest, or the next argument
+                k = a.index(o[1], 1)
+                if a[1:k].isalpha() or k == 1:
+                    v = a[k + 1:] or (args[i + 1] if i + 1 < len(args) else None)
             if v:
                 parts = [p for p in re.split(r'[:,]', v) if p] if o in ('--connect-to', '--resolve') else [v]
                 hosts = [p for p in parts if re.search(r'[A-Za-z]', p) or re.fullmatch(r'[0-9.]+', p) and p.count('.') == 3]

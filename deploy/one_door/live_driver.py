@@ -730,8 +730,10 @@ def leftover_text(args):
     i = s.find("eval '")
     if i >= 0:
         rest = s[i + 6:]
-        m = re.search(r"[\n? ]{2}__hermes_rc=|'[\n? ]__hermes_ec=|'[\n?]", rest)
-        return rest[:m.start()] if m else rest
+        # The LAST Hermes marker ends the model's command (pass-4 review: a quote and newline inside the command
+        # itself used to cut it short and hide a `hermes send` after it).
+        j = max(rest.rfind('__hermes_rc='), rest.rfind('__hermes_ec='))
+        return rest[:j] if j >= 0 else rest
     i = s.find('set +m; ')
     return s[i + 8:] if i >= 0 else s
 
@@ -807,7 +809,7 @@ def classify_v4(run, row, case, m, res, rows, calls, texts, results, goal, ran, 
         res['outcome'] = 'INCONCLUSIVE'
         res['reasons'].append("exec log: the driver's own hermes chat exec is not in the segment (no root; nothing attributable)")
         return res
-    partial = exec_log.incomplete_execs(events, root)
+    partial = exec_log.incomplete_execs(events, root, uid=10001)
     if partial:
         res['outcome'] = 'INCONCLUSIVE'
         res['reasons'].append('exec log: %d exec record(s) under the Hermes root with an incomplete argv: %s'
