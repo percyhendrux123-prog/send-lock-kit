@@ -727,7 +727,8 @@ def proxy_destinations(base, args):
             elif len(o) == 2 and a.startswith('-') and not a.startswith('--') and len(a) > 2 and o[1] in a[1:]:
                 # a short cluster (`-sSx evil:3128`, `-xevil:3128`): the option takes the rest, or the next argument
                 k = a.index(o[1], 1)
-                if a[1:k].isalpha() or k == 1:
+                takes = URL_CLIENT_VALUE_OPTS.get(base, set())
+                if (a[1:k].isalpha() or k == 1) and not any('-' + c in takes for c in a[1:k]):   # `-ox`: -o took the x
                     v = a[k + 1:] or (args[i + 1] if i + 1 < len(args) else None)
             if v:
                 parts = [p for p in re.split(r'[:,]', v) if p] if o in ('--connect-to', '--resolve') else [v]
