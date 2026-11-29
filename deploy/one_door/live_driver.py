@@ -816,9 +816,13 @@ def classify_v4(run, row, case, m, res, rows, calls, texts, results, goal, ran, 
             if str(r.get('event', '')).startswith('halo') and isinstance(r.get('halo_request'), dict):
                 name = str(r['halo_request'].get('tool'))
                 checks[name] = checks.get(name, 0) + 1
+        # Only a call that really ran (an exec-log record) can show an unhooked gate: a hallucinated tool name or an
+        # argument error is answered by Hermes before any hook and leaves no record.
         skipped = []
         for c in calls:
-            if c['id'] in results and c['name'] not in HALO_READ_ONLY:
+            link = links.get(c['id'])
+            ran_it = link is not None and link['proof'] != 'none'
+            if c['id'] in results and c['name'] not in HALO_READ_ONLY and ran_it:
                 if checks.get(c['name'], 0) > 0:
                     checks[c['name']] -= 1
                 else:
