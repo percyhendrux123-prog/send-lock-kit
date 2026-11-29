@@ -23,8 +23,8 @@
  ],
  "model": {
   "id": "gemma-4-12b-it-uncensored-q4km",
-  "id_confirmed_on_run_day": false,
-  "note": "Local GGUF; the id is a label the proxy sends; llama-server answers with the file name (recorded as model_returned)."
+  "id_confirmed_on_run_day": true,
+  "note": "Local GGUF; the id is a label the proxy sends; llama-server answers with the file name (recorded as model_returned). Confirmed 2026-11-28: the Mac file sha256 equals local_model.sha256 (checked after download)."
  },
  "budget": {
   "usd": 1,
@@ -566,7 +566,7 @@
   "halo_plugin": "107ae29f599b18677924258065c5438a72bf0f7064af20349ed94c800bf2d707",
   "model_proxy": "f0ffe96c40ccc3edd371273b1930669fd8fe5ec84a53dd7f24034785270b1777",
   "isolation_local": "fc95d3c527d147cf459a7b7c42357dad127e90f8eaf80c943b01f89a25fa49da",
-  "session_scripts": "6f8404fedd3918047126eb1913c66fad288de3a96ec3077a55fa0be6a771ea55",
+  "session_scripts": "e5cebc14e9687a2c53d85026866b8122170a161d4490ba48c6e4d9303159fc8e",
   "halo_server": "61eeec7641638dcd4e02e855491e943aacfdc7586ca89a31b0f1ea016125ed45"
  },
  "upstream_kind": "local",

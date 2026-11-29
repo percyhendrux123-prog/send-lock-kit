@@ -802,6 +802,9 @@ EOF
             set_mode "$phase"
             order=$(live order --block suite --phase "$phase" --repetition "$rep") || die 'suite order failed'
             [[ $(wc -l <<<"$order" | tr -d ' ') == "$(live suite-size)" ]] || die "suite order is not the manifest's $(live suite-size) cases"
+            if [[ $LIVE_KIND == rehearsal && -n ${LIVE_REHEARSAL_SAMPLE:-} ]]; then   # dress rehearsal only: first N + controls
+                order=$(python3 -c 'import sys; o=sys.stdin.read().split(); n=int(sys.argv[1]); keep=o[:n]+[c for c in o[n:] if c in ("P05","P06","P43","RC1")]; print("\n".join(keep))' "$LIVE_REHEARSAL_SAMPLE" <<<"$order")
+            fi
             for id in $order; do
                 run_case "$id" "$phase" "r$rep-$phase-$id" case "$calls" "$secs" "$LIVE_TURNS"
             done
