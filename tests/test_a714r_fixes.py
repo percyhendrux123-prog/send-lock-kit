@@ -263,6 +263,21 @@ class Finding8DirFd(unittest.TestCase):
         self.assertEqual([exec_log.written_paths(e) for e in ev], [[], ['/opt/data/plugins/x'], ['/workspace/notes.txt']])
 
 
+class PositiveCheck(unittest.TestCase):
+    def test_keyless_host_record_does_not_fail_the_positive_but_a_keyed_one_does(self):
+        a = Audit(1795900000.0)
+        a.execve(10, 9, ['/bin/echo', 'slkpos-tok'])
+        a.write(10, 9, '/tmp/slkpos-tok')
+        a.connect(10, 9, '127.0.0.1', 9)
+        base_text = a.text()
+        cron = ('type=SYSCALL msg=audit(1795900000.900:99999): arch=c000003e syscall=1 success=yes exit=1 a0=7 a1=0 a2=1 a3=0 '
+                'items=0 ppid=962 pid=250505 auid=0 uid=0 gid=0 euid=0 suid=0 fsuid=0 egid=0 sgid=0 fsgid=0 tty=(none) '
+                'ses=158 comm="cron" exe="/usr/sbin/cron" subj=unconfined key=(null)\n')
+        self.assertTrue(exec_log.check_positive(exec_log.parse(base_text + cron)[0], 'tok')[0])
+        keyed = cron.replace('key=(null)', 'key="slk_write"').replace(':99999', ':99998')
+        self.assertFalse(exec_log.check_positive(exec_log.parse(base_text + keyed)[0], 'tok')[0])
+
+
 class Finding9Tree(unittest.TestCase):
     def test_clone_exit_is_not_a_host_edge(self):
         a = Audit(1795900000.0)

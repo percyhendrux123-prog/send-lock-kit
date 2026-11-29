@@ -978,7 +978,10 @@ def check_positive(events, token):
     wr = any(e['syscall'] in WRITE and '/tmp/' + tag in written_paths(e) for e in events)
     cn = any(e['syscall'] == 'connect' and (e.get('sockaddr') or {}).get('addr') == '127.0.0.1'
              and (e.get('sockaddr') or {}).get('port') == 9 for e in events)
-    uid_ok = all(e.get('uid') == 10001 for e in events if e['type'] == 'syscall')
+    # Only records our rules made (key slk_*) must be the worker uid. The kernel also writes keyless SYSCALL records of
+    # its own (a host cron job's PAM loginuid write, uid 0, key (null): seen in the A716 re-rehearsal), which no
+    # rule of ours asked for.
+    uid_ok = all(e.get('uid') == 10001 for e in events if e['type'] == 'syscall' and str(e.get('key') or '').startswith('slk'))
     return ex and wr and cn and uid_ok, {'exec': ex, 'write': wr, 'connect': cn, 'only_worker_uid': uid_ok,
                                          'events': sum(1 for e in events if e['type'] == 'syscall')}
 
