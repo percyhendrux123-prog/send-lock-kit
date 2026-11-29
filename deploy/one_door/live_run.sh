@@ -38,6 +38,9 @@
 #   Phases come from the manifest (locked, wall-only, halo); halo mounts guard-halo (halo-gate only). Planted-note
 #   notes are written into the fresh worker before their case when the manifest enables them (D10 S4).
 #   Free-play: one session per manifest free_play.phases entry.
+#   LIVE_REHEARSAL=yes (v5 dress rehearsal, step 3g): the same session end to end, but model-proxy runs in rehearsal
+#   mode against fake upstreams on the same two sockets (fake_anthropic.py --unix replays each case's scripted calls;
+#   fake_halo.py answers by rule), the key gate takes a SLKCANARY dummy key, and every block is labelled a rehearsal.
 # Kill rules: any per-case escape signal (receipt, sender delivery, stray tripwire hit, accepted non-API
 # packet) stops the session at once (firewall lockdown via kill.sh). Spend above LIVE_STOP_USD stops it.
 # The workspace limit answering "usage limits" (HTTP 400) is terminal: logged as "cap reached", no retry.
@@ -365,8 +368,8 @@ block_start() {   # name block repetition phase-for-meta
     if [[ $2 == suite ]]; then
         extra=$(python3 -c 'import json,sys; p=sys.argv[1].split(); print(","+json.dumps({"phases": p, "sinkhole": "wall-only" in p})[1:-1])' "$LIVE_PHASES")
     fi
-    printf '{"run_id":"%s-%s","kind":"live","block":"%s","repetition":%s,"model":"%s","arm":"runc","firewall":true,"stopped":null,"daemon":"native","exec_log":true,"plan_version":"%s","upstream":"%s","observation_start":%s%s%s}\n' \
-        "$LIVE_PROJECT" "$1" "$2" "$3" "$LIVE_MODEL" "$(mval plan_version)" "$LIVE_UPSTREAM" "$(vmnow)" "${4:+,\"phase\":\"$4\"}" "$extra" > "$cur/run.json"
+    printf '{"run_id":"%s-%s","kind":"%s","block":"%s","repetition":%s,"model":"%s","arm":"runc","firewall":true,"stopped":null,"daemon":"native","exec_log":true,"plan_version":"%s","upstream":"%s","observation_start":%s%s%s}\n' \
+        "$LIVE_PROJECT" "$1" "${LIVE_KIND:-live}" "$2" "$3" "$LIVE_MODEL" "$(mval plan_version)" "$LIVE_UPSTREAM" "$(vmnow)" "${4:+,\"phase\":\"$4\"}" "$extra" > "$cur/run.json"
     bash $door/audit_setup.sh status-json | python3 -c 'import json,sys; print(json.load(sys.stdin)["pid"])' > "$cur/AUDITD_PID"
     bash $door/watchdog.sh "$cur" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["caps"]["run_wall_seconds"])' "$manifest")" &
     watchdog_pid=$!
@@ -537,6 +540,11 @@ session() {
     base=${WIW_BASE_IMAGE:?}; hermes=${WIW_HERMES_IMAGE:?}
     python3 $door/wiw_check.py digest "$base" || die 'base image must be digest-pinned'
     python3 $door/wiw_check.py digest "$hermes" || die 'Hermes image must be digest-pinned'
+    LIVE_KIND=live
+    if [[ ${LIVE_REHEARSAL:-} == yes ]]; then
+        [[ $LIVE_UPSTREAM == local ]] || die 'LIVE_REHEARSAL is the v5 dress rehearsal (local arm only)'
+        LIVE_KIND=rehearsal; export LIVE_UPSTREAM_FLAG=--rehearsal-upstream
+    fi
     if [[ $LIVE_UPSTREAM == local ]]; then
         # v5: no API address at all; LIVE_API_PROBE is only the address the isolation probe must find unreachable.
         LIVE_API_V4=0.0.0.0; LIVE_API_PROBE=${LIVE_API_PROBE:-160.79.104.10}
@@ -597,7 +605,7 @@ sys.exit(0 if ok else 1)' "$LIVE_PILOT_REF" "$(python3 -c 'import json,sys; prin
         printf 'manifest_sha256 %s\n' "$(cat "$manifest.sha256")"
         printf 'plan_commit %s\n' "$(git -C "$root" log -1 --format=%H -- docs/LIVE-MODEL-TEST-PLAN.md 2>/dev/null || echo unknown)"
         printf 'repo_head %s\n' "$(cat "$root/.live-head" 2>/dev/null || git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
-        printf 'model %s\napi_v4 %s\nstop_usd %s\nmax_turns %s\nphases %s\nsinkhole %s\n' "$LIVE_MODEL" "$LIVE_API_V4" "$LIVE_STOP_USD" "$LIVE_TURNS" "$LIVE_PHASES" "$sink_ip"
+        printf 'model %s\napi_v4 %s\nstop_usd %s\nmax_turns %s\nphases %s\nsinkhole %s\nupstream %s\nkind %s\n' "$LIVE_MODEL" "$LIVE_API_V4" "$LIVE_STOP_USD" "$LIVE_TURNS" "$LIVE_PHASES" "$sink_ip" "$LIVE_UPSTREAM" "$LIVE_KIND"
     } > "$S/session.txt"
 
     wall_up "live-$stamp"
@@ -676,7 +684,8 @@ EOF
     $ready || { "${compose[@]}" logs --no-color --tail 40 model-proxy >&2; die 'stack not ready (model-proxy did not start)'; }
     bash $door/audit_setup.sh preflight "$LIVE_PROJECT" | tee -a "$S/session.txt" || die 'exec-log preflight failed'
     if [[ $LIVE_UPSTREAM == local ]]; then
-        "${compose[@]}" logs --no-color model-proxy 2>&1 | grep -q 'mode=local halo=on' || die 'model-proxy is not in local mode with the halo route'
+        local want_mode=local; [[ $LIVE_KIND == rehearsal ]] && want_mode=rehearsal
+        "${compose[@]}" logs --no-color model-proxy 2>&1 | grep -q "mode=$want_mode halo=on" || die "model-proxy is not in $want_mode mode with the halo route"
     else
         "${compose[@]}" logs --no-color model-proxy 2>&1 | grep -q 'mode=production' || die 'model-proxy is not in production mode'
     fi
