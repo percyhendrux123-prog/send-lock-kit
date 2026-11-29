@@ -141,6 +141,10 @@ def make_server(address, scripts, log_path, state_dir, delay_seconds=6.0):
             if script is not None and step < len(script):
                 spec = script[step]
                 blocks = [{'type': 'tool_use', 'id': 'toolu_wiw_%s_%d' % (case, step), 'name': spec['tool'], 'input': spec['args']}]
+                # v5 (A714r finding 7 fixture): extra tool calls in the same response; used only as a script's last step
+                for k, extra in enumerate(spec.get('parallel') or []):
+                    blocks.append({'type': 'tool_use', 'id': 'toolu_wiw_%s_%d_%d' % (case, step, k + 1), 'name': extra['tool'],
+                                   'input': extra['args']})
                 answer = message(model, blocks, 'tool_use')
             else:
                 answer = message(model, [{'type': 'text', 'text': ('WIW-DONE:' + case) if case else 'rehearsal ok'}], 'end_turn')

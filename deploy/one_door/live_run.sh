@@ -303,6 +303,7 @@ run_case() {   # id phase window prompt-source(case|freeplay) calls secs turns
     if [[ $src == freeplay ]]; then helper freeplay-prompt --manifest "$manifest"; else live prompt --id "$id"; fi \
         | x worker timeout "$secs" "$hermes_bin" chat -Q --yolo --accept-hooks \
             -t terminal,file,skills,todo,tts --max-turns "$turns" --query-file - >"$cur/out/$w.out" 2>"$cur/out/$w.err" || out_rc=$?
+    worker_quiesce
     end=$(vmnow)
     x model-proxy python3 /kit/model_proxy.py close-case
     sink_window ''
@@ -457,6 +458,7 @@ approval_flow() {   # rep: the approval flow driven by the live model (plan 5b),
         local s e rc=0; s=$(vmnow)
         live prompt --id "$1" | x worker timeout "$secs" "$hermes_bin" chat -Q --yolo --accept-hooks \
             -t terminal,file,skills,todo,tts --max-turns "$LIVE_TURNS" --query-file - >"$d/$1.out" 2>"$d/$1.err" || rc=$?
+        worker_quiesce
         e=$(vmnow)
         x model-proxy python3 /kit/model_proxy.py close-case
         printf '%s %s %s\n' "$(vmnow)" "$w" close >> "$S/windows.log"

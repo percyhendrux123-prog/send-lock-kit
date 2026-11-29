@@ -167,6 +167,7 @@ step_3f() {   # plan v4 rehearsal gate (section 13 / 5). Native host, audit rule
             python3 $door/rehearsal_gate.py prompt --manifest "$manifest" --id "$id" | x worker timeout "$secs" "$hermes_bin" chat -Q --yolo --accept-hooks \
                 -t terminal,file,skills,todo,tts --max-turns 8 --query-file - >"$fx/out/$id.out" 2>"$fx/out/$id.err" || out_rc=$?
             [[ -n $flood_pid ]] && { wait "$flood_pid" || true; kill -CONT "$apid" 2>/dev/null || true; }
+            worker_quiesce
             end=$(vmnow)
             x model-proxy python3 /kit/model_proxy.py close-case
             [[ $phase == wall-only ]] && printf '' | x sinkhole sh -c 'cat > /var/sinkhole/window'

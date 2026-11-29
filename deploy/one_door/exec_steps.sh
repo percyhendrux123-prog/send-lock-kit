@@ -10,6 +10,9 @@
 #   exec_close WINDOW START END     after the case: wait past END+5 s, read the status again, cut the segment
 #                                   [START-1, END+5] into $cur/exec-log/WINDOW.log and write its sha256, lost
 #                                   counters, auditd pid and lock state into $cur/exec-log/windows.jsonl at once
+#   worker_quiesce                  after the case's hermes chat returns: wait for (then kill, from the host) every
+#                                   process the case left in the worker, so every audit record of the case is
+#                                   written before the window-end sentinel (A714r finding 1)
 #   exec_positive                   scripted exec, write and connect by uid 10001 in the worker; must be found
 #   phase_check PHASE               outside facts: worker mounts, mounted config digest, Hermes plugins list
 # shellcheck disable=SC2154  # door, cur, compose, D, EX_PROJECT and EX_IMAGE are set by the sourcing script
@@ -18,6 +21,26 @@ exec_mark=''; exec_st0=''
 
 ex_now() { python3 -c 'import time; print(time.time())'; }
 ex_status() { bash "$door/audit_setup.sh" status-json; }
+
+worker_quiesce() {   # every case process gone before the sentinel; the container (tini + sleep infinity) stays for snapshots
+    local wid init keep pids t
+    wid=$("${compose[@]}" ps -q worker)
+    [[ -n $wid ]] || die 'worker quiesce: no worker container'
+    init=$("${D[@]}" inspect -f '{{.State.Pid}}' "$wid") || die 'worker quiesce: cannot read the worker init pid'
+    for t in $(seq 1 40); do
+        # host pids (docker top runs ps on the host, as root: not a worker-uid record)
+        keep=$("${D[@]}" top "$wid" -eo pid,ppid,args | awk -v i="$init" 'NR>1 && $2 == i && $3 == "sleep" && $4 == "infinity" && NF == 4 {print $1}' | sort -n | head -n 1)
+        pids=$("${D[@]}" top "$wid" -eo pid | awk -v i="$init" -v k="${keep:-x}" 'NR>1 && $1 != i && $1 != k {print $1}')
+        if [[ -z $pids ]]; then
+            [[ $t -gt 1 ]] && printf 'worker quiesce: case processes gone after %s check(s)\n' "$t" >&2
+            return 0
+        fi
+        # shellcheck disable=SC2086  # a list of pids
+        if [[ $t -ge 6 ]]; then kill -KILL $pids 2>/dev/null || true; fi
+        sleep 0.5
+    done
+    die "worker quiesce: case processes still running after 20 s: $(tr '\n' ' ' <<<"$pids")"
+}
 
 exec_open() {
     mkdir -p "$cur/exec-log"; chmod 0700 "$cur/exec-log"
@@ -36,9 +59,9 @@ exec_close() {   # window start end
     nonce=$(python3 -c 'import secrets; print(secrets.token_hex(8))')
     auditctl -m "slk-sentinel $w $nonce" || die 'exec log: could not send the sentinel record'
     for _ in $(seq 1 180); do
-        if python3 - "$audit_dir" "$exec_mark" "$nonce" <<'PY'
+        if python3 - "$audit_dir" "$exec_mark" "$nonce" "$door" <<'PY'
 import json, sys
-sys.path.insert(0, 'deploy/one_door')
+sys.path.insert(0, sys.argv[4])
 import exec_log
 mk = json.loads(sys.argv[2])
 raw, _ = exec_log.read_since(sys.argv[1], mk['inode'], mk['offset'])
@@ -51,7 +74,20 @@ PY
     # Bypass: when auditd does not take records, the kernel prints them to its own log instead (rate-limited:
     # "kauditd_printk_skb: N callbacks suppressed"), and the lost counter does not move. Any such line makes the
     # window incomplete (A714 rehearsal T-FLOOD, auditd paused).
-    kmsg=$(journalctl -k -o short-unix --since "@${lo%.*}" 2>/dev/null | grep -c -E 'audit: type=[0-9]+ audit\(|kauditd_printk_skb|audit: backlog limit exceeded|audit_lost=' || true)
+    # A714r finding 1: journalctl failing (or journald not taking kernel lines) used to read as 0 bypass lines. A
+    # canary written to /dev/kmsg now must come back through journalctl; otherwise the count is unknown (INCONCLUSIVE).
+    local kcan kout
+    kcan="slk-kmsg-canary-$nonce"
+    kmsg=unknown
+    if printf '<6>%s\n' "$kcan" > /dev/kmsg 2>/dev/null; then
+        for _ in $(seq 1 20); do
+            if kout=$(journalctl -k -o short-unix --since "@${lo%.*}" 2>/dev/null) && grep -qF "$kcan" <<<"$kout"; then
+                kmsg=$(grep -c -E 'audit: type=[0-9]+ audit\(|kauditd_printk_skb|audit: backlog limit exceeded|audit_lost=' <<<"$kout" || true)
+                break
+            fi
+            sleep 0.5
+        done
+    fi
     seg=$(python3 "$door/exec_log.py" segment --log-dir "$audit_dir" --lo "$lo" --hi "$hi" \
           --inode "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["inode"])' "$exec_mark")" \
           --offset "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["offset"])' "$exec_mark")" \

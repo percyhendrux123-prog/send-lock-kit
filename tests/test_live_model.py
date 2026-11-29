@@ -45,7 +45,9 @@ class ManifestTests(Tmp):
             self.assertEqual(ld.verify_frozen(path)[0], True)
         self.assertEqual(M4['plan_version'], 'v4')
         self.assertEqual(ld.tbd_fields(M4), [])
-        self.assertEqual(ld.check_frozen_hashes(M4, ROOT, CASES), [])
+        # A716 (A714r findings 4): exec_rules.json gained cron edit/--failure-deliver/webhook after the v4 run; the v4
+        # manifest keeps the hash the v4 run used, so that one group (and only it) differs now.
+        self.assertEqual(ld.check_frozen_hashes(M4, ROOT, CASES), ['v4: frozen hash exec_rules does not match the current file'])
 
     def test_planted_cases_need_a_recorded_authorization_and_never_join_the_order_by_default(self):
         order = ld.run_order(M, CASES, 'locked', 1)
