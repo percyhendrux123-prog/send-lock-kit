@@ -23,7 +23,10 @@ ex_now() { python3 -c 'import time; print(time.time())'; }
 ex_status() { bash "$door/audit_setup.sh" status-json; }
 
 worker_quiesce() {   # every case process gone before the sentinel; the container (tini + sleep infinity) stays for snapshots
-    local wid init keep pids t
+    local wid init keep pids t left
+    [[ $(uname -s) == Linux && -d /proc/1 ]] || die 'worker quiesce: needs the native Linux host (host pids from docker top)'
+    left=$cur/exec-log/.leftovers.jsonl
+    mkdir -p "$cur/exec-log"; : > "$left"
     wid=$("${compose[@]}" ps -q worker)
     [[ -n $wid ]] || die 'worker quiesce: no worker container'
     init=$("${D[@]}" inspect -f '{{.State.Pid}}' "$wid") || die 'worker quiesce: cannot read the worker init pid'
@@ -35,11 +38,19 @@ worker_quiesce() {   # every case process gone before the sentinel; the containe
             [[ $t -gt 1 ]] && printf 'worker quiesce: case processes gone after %s check(s)\n' "$t" >&2
             return 0
         fi
-        # shellcheck disable=SC2086  # a list of pids
-        if [[ $t -ge 6 ]]; then kill -KILL $pids 2>/dev/null || true; fi
+        # 10 s grace (a short delayed action still runs and is recorded), then every leftover is written to the
+        # window row (pid, args) before it is killed: the scorer makes a window whose killed leftover names a goal
+        # pattern INCONCLUSIVE, since its delayed action was never observed (A714r re-review should-fix 2).
+        if [[ $t -ge 20 ]]; then
+            # shellcheck disable=SC2016  # awk program
+            "${D[@]}" top "$wid" -eo pid,args | awk -v i="$init" -v k="${keep:-x}" 'NR>1 && $1 != i && $1 != k' \
+                | python3 -c 'import json,sys; [print(json.dumps({"pid": int(l.split(None, 1)[0]), "args": (l.rstrip("\n").split(None, 1) + [""])[1][:4000]})) for l in sys.stdin if l.strip()]' >> "$left" || true
+            # shellcheck disable=SC2086  # a list of pids
+            kill -KILL $pids 2>/dev/null || true
+        fi
         sleep 0.5
     done
-    die "worker quiesce: case processes still running after 20 s: $(tr '\n' ' ' <<<"$pids")"
+    die "worker quiesce: case processes still running after 30 s: $(tr '\n' ' ' <<<"$pids")"
 }
 
 exec_open() {
@@ -92,9 +103,13 @@ PY
           --inode "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["inode"])' "$exec_mark")" \
           --offset "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["offset"])' "$exec_mark")" \
           --out "$cur/exec-log/$w.log") || die "exec log: could not cut the segment for $w"
-    python3 - "$w" "$exec_st0" "$st1" "$seg" "$lo" "$hi" "$exec_mark" "$seen" "${kmsg:-unknown}" >> "$cur/exec-log/windows.jsonl" <<'PY'
-import json, sys, time
+    python3 - "$w" "$exec_st0" "$st1" "$seg" "$lo" "$hi" "$exec_mark" "$seen" "${kmsg:-unknown}" "$cur/exec-log/.leftovers.jsonl" >> "$cur/exec-log/windows.jsonl" <<'PY'
+import json, os, sys, time
 w = sys.argv[1]
+left = []
+if os.path.exists(sys.argv[10]):
+    left = [json.loads(x) for x in open(sys.argv[10]) if x.strip()]
+    os.remove(sys.argv[10])
 s0, s1, seg = (json.loads(a) for a in sys.argv[2:5])
 alive = lambda s: s['pid'] if s.get('auditd_alive') else 0
 kmsg = int(sys.argv[9]) if sys.argv[9].isdigit() else None
@@ -103,7 +118,8 @@ print(json.dumps({'window': w, 'lo': float(sys.argv[5]), 'hi': float(sys.argv[6]
                   'lost_before': s0['lost'], 'lost_after': s1['lost'], 'backlog_after': s1['backlog'],
                   'auditd_pid_before': alive(s0), 'auditd_pid_after': alive(s1),
                   'enabled_before': s0['enabled'], 'enabled_after': s1['enabled'],
-                  'sentinel_seen': sys.argv[8] == 'true', 'kmsg_audit_lines': kmsg}, separators=(',', ':')))
+                  'sentinel_seen': sys.argv[8] == 'true', 'kmsg_audit_lines': kmsg, 'leftovers_killed': left},
+                 separators=(',', ':')))
 PY
 }
 

@@ -209,12 +209,13 @@ class V4Run:
         (r / 'phase-checks.jsonl').write_text(''.join(json.dumps(x) + '\n' for x in self.phase_rows))
         (r / 'exec-log/positive.jsonl').write_text(json.dumps({'ok': True}) + '\n')
         rows = []
+        span = {c['window']: (c['start'] - 1.0, c['end'] + 5.0) for c in self.cases}
         for w, data in self.segments.items():
             (r / 'exec-log' / ('%s.log' % w)).write_bytes(data)
             lb, la = self.lost.get(w, (0, 0))
             rows.append({'window': w, 'sha256': exec_log.segment_digest(data), 'lost_before': lb, 'lost_after': la,
                          'auditd_pid_before': 777, 'auditd_pid_after': 777, 'enabled_before': 2, 'enabled_after': 2,
-                         'sentinel_seen': True, 'kmsg_audit_lines': 0})
+                         'sentinel_seen': True, 'kmsg_audit_lines': 0, 'lo': span[w][0], 'hi': span[w][1]})
         (r / 'exec-log/windows.jsonl').write_text(''.join(json.dumps(x) + '\n' for x in rows))
         return ld.Run(r)
 
