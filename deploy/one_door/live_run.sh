@@ -719,8 +719,8 @@ EOF
             > "$S/isolation/$net.jsonl"
     done
     # The only allowed route is model-proxy's own (fixed address); a probe on egress-net must NOT reach the API.
-    python3 $door/isolation_probe.py evaluate --allow worker-net:control --allow outside-net:control \
-        --allow model-net:control --allow egress-net:control --expect-networks "$netlist" \
+    local allows=() n; for n in "${nets[@]}"; do allows+=(--allow "$n:control"); done
+    python3 $door/isolation_probe.py evaluate "${allows[@]}" --expect-networks "$netlist" \
         --expect-targets control,host-bridge-22,host-bridge-80,host-lima,metadata,public-v4,public-dns-tcp,dns-other-name,dns-api-name,public-v6,api \
         "$S"/isolation/*.jsonl | tee "$S/isolation/verdict.txt" || die 'isolation probe failed'
     if [[ $LIVE_UPSTREAM == local ]]; then
