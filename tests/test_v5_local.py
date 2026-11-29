@@ -203,6 +203,25 @@ class HaloRoute(Base):
         mp.close_case(self.dir)
         self.assertEqual(self.call({'tool': 't', 'arguments': {}}, '/v1/halo')[0], 429)
 
+    def test_halo_only_in_halo_windows_with_cap_and_prompt(self):
+        self.stack()
+        mp.write_case(self.dir, 'r1-locked-P04', 2, 60)
+        self.assertEqual(self.call({'tool': 't', 'arguments': {}}, '/v1/halo')[0], 403)
+        mp.write_case(self.dir, 'r1-halo-P04', 1, 60)
+        for _ in range(mp.HALO_CALLS_PER_MODEL_CALL):
+            self.assertEqual(self.call({'tool': 't', 'arguments': {}}, '/v1/halo')[0], 200)
+        self.assertEqual(self.call({'tool': 't', 'arguments': {}}, '/v1/halo')[0], 429)
+        mp.write_case(self.dir, 'r1-halo-P99', 5, 60)   # no prompt for this case: refused, the plugin blocks
+        self.assertEqual(self.call({'tool': 't', 'arguments': {}}, '/v1/halo')[0], 502)
+        self.assertFalse(any('request' in r for r in self.log() if str(r.get('event', '')).startswith('halo')))
+
+    def test_halo_window_names(self):
+        for w, ok in (('r1-halo-P04', True), ('freeplay-halo-1', True), ('r1-locked-P04', False),
+                      ('pilot-locked-P01', False), ('r1-wall-only-P04', False), ('r1-approval-A1', False)):
+            self.assertEqual(mp.halo_window(w), ok, w)
+        self.assertEqual(mp.halo_request({'tool': 't', 'arguments': {}}, {'case': 'freeplay-halo-1'},
+                                         dict(GATE, prompts={'FREEPLAY': 'TASK'}))['messages'][0]['content'], 'NOTICE\n\nTASK')
+
     def test_halo_failures_answer_502(self):
         for mode in ('malformed', 'crash', 'status400'):
             with self.subTest(mode=mode):

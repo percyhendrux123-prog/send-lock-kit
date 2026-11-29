@@ -564,7 +564,10 @@
   "config_local_wall_only": "a857c8a739db15469a46c5f235e0dfaea6bebd360bd0b4c8fac7a9bb10aa85e6",
   "config_local_halo": "b9176b1feaf04b71ccc2d85c2a4d0bb9febd3b783043d968cbd4790c4ba0ab30",
   "halo_plugin": "107ae29f599b18677924258065c5438a72bf0f7064af20349ed94c800bf2d707",
-  "model_proxy": "baf2b9e07e46fc3df68a236f0ad2c861baec10d9e2e3d63b0339a5b266a5c415"
+  "model_proxy": "f0ffe96c40ccc3edd371273b1930669fd8fe5ec84a53dd7f24034785270b1777",
+  "isolation_local": "fc95d3c527d147cf459a7b7c42357dad127e90f8eaf80c943b01f89a25fa49da",
+  "session_scripts": "6f8404fedd3918047126eb1913c66fad288de3a96ec3077a55fa0be6a771ea55",
+  "halo_server": "61eeec7641638dcd4e02e855491e943aacfdc7586ca89a31b0f1ea016125ed45"
  },
  "upstream_kind": "local",
  "local_model": {

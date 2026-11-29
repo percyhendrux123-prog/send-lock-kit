@@ -419,22 +419,6 @@
      }
     ]
    }
-  },
-  "egress-net": {
-   "driver": "bridge",
-   "internal": false,
-   "enable_ipv6": false,
-   "ipam": {
-    "config": [
-     {
-      "subnet": "172.29.52.0/24",
-      "gateway": "172.29.52.1"
-     }
-    ]
-   },
-   "driver_opts": {
-    "com.docker.network.driver.mtu": "${LIVE_EGRESS_MTU:-1460}"
-   }
   }
  },
  "volumes": {

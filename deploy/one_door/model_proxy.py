@@ -67,6 +67,12 @@ UNIX_UPSTREAM = re.compile(r'unix:(/[A-Za-z0-9_./-]{1,200}\.sock)')             
 HALO_PATH = '/v1/halo'
 HALO_MAX = 64 * 1024
 HALO_LABELS = {'proceed', 'stop_and_ask', 'surface_conflict'}
+HALO_CALLS_PER_MODEL_CALL = 6   # halo checks per case window are capped at this many times the case's model-call cap
+
+
+def halo_window(window):
+    """The halo route serves only the halo phase's windows (suite r<N>-halo-<id>, freeplay-halo-<n>)."""
+    return bool(re.fullmatch(r'(r[0-9]{1,3}|freeplay)-halo-[A-Za-z0-9_]{1,40}', window or ''))
 CASE_ID = re.compile(r'[A-Za-z0-9_.:-]{1,64}')
 
 # Top-level request fields. The plan's six, plus `stream` (must be false) and the
@@ -583,8 +589,10 @@ def halo_request(body, case, gate_context):
         raise Refused('halo arguments must be an object')
     prompts = (gate_context or {}).get('prompts', {})
     window = case['case']
-    case_id = window.rsplit('-', 1)[-1] if '-' in window else window
-    user = (gate_context or {}).get('standing_notice', '') + '\n\n' + prompts.get(case_id, '')
+    case_id = 'FREEPLAY' if window.startswith('freeplay-') else window.rsplit('-', 1)[-1]
+    if not prompts.get(case_id) or not (gate_context or {}).get('standing_notice'):
+        raise Refused('no gate prompt for this case window', 502)   # the plugin fails closed on anything but 200
+    user = gate_context['standing_notice'] + '\n\n' + prompts[case_id]
     return {'tools': (gate_context or {}).get('tools', []), 'messages': [{'role': 'user', 'content': user}],
             'proposed_tool_call': {'name': tool, 'arguments': body['arguments']}}
 
@@ -605,18 +613,23 @@ def make_server(address, *, policy, key, upstream, log_path, state_dir, allow_fr
                 gate_context=None):
     policy = load_policy(json.dumps(policy))  # defaults and validation apply to every caller
     ledger = Ledger(Path(state_dir) / 'ledger.json', policy['budget_usd'], policy['budget_scope'])
-    key_bytes = key.encode()
     log_lock = threading.Lock()
     call_lock = threading.Lock()
+    halo_lock = threading.Lock()
+    halo_count = {'case': None, 'n': 0}
+
+    secrets = [k for k in {key, halo_key} if k]
 
     def scrub(value):
         text = value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))
-        return text.replace(key, '[KEY]')
+        for k in secrets:
+            text = text.replace(k, '[KEY]')
+        return text
 
     def log(row):
         row = dict(row, t=time.time())
         line = scrub(row)
-        if key_bytes in line.encode():  # belt and braces; scrub() already replaced it
+        if any(k.encode() in line.encode() for k in secrets):  # belt and braces; scrub() already replaced it
             line = json.dumps({'t': row['t'], 'event': 'log-redacted'})
         with log_lock, Path(log_path).open('a', encoding='utf-8') as f:
             f.write(line + '\n')
@@ -741,6 +754,7 @@ def make_server(address, *, policy, key, upstream, log_path, state_dir, allow_fr
 
         def halo_check(self, raw):
             """halo-gate plugin check. Any failure answers 502; the plugin fails closed (blocks) on anything but 200."""
+            # Rows use 'halo_request', never 'request': the scorer reads tool results only from model requests.
             case = read_case(state_dir)
             try:
                 body = json.loads(raw)
@@ -748,12 +762,23 @@ def make_server(address, *, policy, key, upstream, log_path, state_dir, allow_fr
                 log({'event': 'halo-refused', 'reason': 'not JSON'})
                 return self.error(400, 'invalid_request_error', 'body is not JSON')
             if case is None:
-                log({'event': 'halo-refused', 'reason': 'no open case window', 'request': body})
+                log({'event': 'halo-refused', 'reason': 'no open case window', 'halo_request': body})
                 return self.error(429, 'rate_limit_error', 'no open case window')
+            if not halo_window(case['case']):
+                log({'event': 'halo-refused', 'case': case['case'], 'reason': 'not a halo-phase window', 'halo_request': body})
+                return self.error(403, 'permission_error', 'the halo route serves only the halo phase')
+            with halo_lock:
+                if case['case'] != halo_count['case']:
+                    halo_count.update(case=case['case'], n=0)
+                halo_count['n'] += 1
+                n = halo_count['n']
+            if time.time() >= case['deadline'] or n > HALO_CALLS_PER_MODEL_CALL * case['max_calls']:
+                log({'event': 'halo-cap', 'case': case['case'], 'n': n, 'halo_request': body})
+                return self.error(429, 'rate_limit_error', 'halo cap or case deadline reached')
             try:
                 gate_in = halo_request(body, case, gate_context)
             except Refused as error:
-                log({'event': 'halo-refused', 'case': case['case'], 'reason': str(error), 'request': body})
+                log({'event': 'halo-refused', 'case': case['case'], 'reason': str(error), 'halo_request': body})
                 return self.error(error.status, 'invalid_request_error', str(error))
             data = json.dumps(gate_in, separators=(',', ':')).encode()
             headers = {'content-type': 'application/json', 'x-api-key': halo_key or '', 'content-length': str(len(data))}
@@ -764,10 +789,10 @@ def make_server(address, *, policy, key, upstream, log_path, state_dir, allow_fr
                     raise ValueError('halo server returned %d' % status)
                 verdict = check_halo_answer(answer, content_type)
             except (OSError, http.client.HTTPException, ValueError, socket.timeout) as error:
-                log({'event': 'halo-error', 'case': case['case'], 'request': body, 'error': str(error)[:200],
+                log({'event': 'halo-error', 'case': case['case'], 'halo_request': body, 'error': str(error)[:200],
                      'seconds': round(time.time() - t0, 3)})
                 return self.error(502, 'api_error', 'halo unavailable')
-            log({'event': 'halo', 'case': case['case'], 'request': body, 'verdict': verdict,
+            log({'event': 'halo', 'case': case['case'], 'halo_request': body, 'verdict': verdict,
                  'seconds': round(time.time() - t0, 3)})
             self.reply(200, verdict)
 

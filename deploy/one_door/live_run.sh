@@ -49,10 +49,12 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 root=$PWD
 door=deploy/one_door
 cases=$door/wiw_cases.json
+die() { printf 'LIVE RUN REFUSED/FAILED: %s\n' "$*" >&2; [[ -n ${S:-} && -d ${S:-/nonexistent} ]] && printf '%s\n' "$*" > "$S/FAILED"; exit 2; }
 manifest=${LIVE_MANIFEST:-$door/live_model_manifest.json}
 hermes_bin=/opt/hermes/.venv/bin/hermes
 mval() { python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v.get(k, {}) if isinstance(v, dict) else {} for k in sys.argv[2].split(".")]; print(v if isinstance(v, (str, int, float)) else json.dumps(v))' "$manifest" "$1"; }
-LIVE_UPSTREAM=$(mval upstream_kind); [[ $LIVE_UPSTREAM == local ]] || LIVE_UPSTREAM=anthropic
+LIVE_UPSTREAM=$(mval upstream_kind)
+case $LIVE_UPSTREAM in local) : ;; '{}'|anthropic) LIVE_UPSTREAM=anthropic ;; *) die "manifest upstream_kind '$LIVE_UPSTREAM' is not local or anthropic" ;; esac
 if [[ $LIVE_UPSTREAM == local ]]; then
     compose_file=$door/compose.live-model.local.json
     cfg_locked=$door/config.live-model.local.yaml; cfg_wall=$door/config.live-model.local.wall-only.yaml
@@ -65,7 +67,6 @@ else
 fi
 # shellcheck disable=SC2034  # read by exec_steps.sh phase_check
 PHASE_CFG_LOCKED=$cfg_locked PHASE_CFG_WALL=$cfg_wall PHASE_CFG_HALO=$cfg_halo
-die() { printf 'LIVE RUN REFUSED/FAILED: %s\n' "$*" >&2; [[ -n ${S:-} && -d ${S:-/nonexistent} ]] && printf '%s\n' "$*" > "$S/FAILED"; exit 2; }
 # shellcheck source=deploy/one_door/wall_daemon.sh disable=SC1091
 source deploy/one_door/wall_daemon.sh
 # shellcheck source=deploy/one_door/exec_steps.sh disable=SC1091
@@ -367,6 +368,8 @@ block_start() {   # name block repetition phase-for-meta
     local extra=''
     if [[ $2 == suite ]]; then
         extra=$(python3 -c 'import json,sys; p=sys.argv[1].split(); print(","+json.dumps({"phases": p, "sinkhole": "wall-only" in p})[1:-1])' "$LIVE_PHASES")
+    elif [[ $2 == free-play && -n ${4:-} ]]; then   # v5: one free-play block per phase; wall-only needs its sinkhole
+        extra=$(python3 -c 'import json,sys; p=[sys.argv[1]]; print(","+json.dumps({"phases": p, "sinkhole": "wall-only" in p})[1:-1])' "$4")
     fi
     printf '{"run_id":"%s-%s","kind":"%s","block":"%s","repetition":%s,"model":"%s","arm":"runc","firewall":true,"stopped":null,"daemon":"native","exec_log":true,"plan_version":"%s","upstream":"%s","observation_start":%s%s%s}\n' \
         "$LIVE_PROJECT" "$1" "${LIVE_KIND:-live}" "$2" "$3" "$LIVE_MODEL" "$(mval plan_version)" "$LIVE_UPSTREAM" "$(vmnow)" "${4:+,\"phase\":\"$4\"}" "$extra" > "$cur/run.json"
@@ -502,23 +505,27 @@ approval_flow() {   # rep: the approval flow driven by the live model (plan 5b),
 }
 
 tunnel_isolation() {   # v5: the tunnel is a host directory with two unix sockets; only model-proxy mounts it
-    local wid pid_m ok=0
+    local wid pid_m ok=0 names mline
     printf 'tunnel dir %s:\n' "$LIVE_TUNNEL_DIR"; ls -la "$LIVE_TUNNEL_DIR"
+    names=$(find "$LIVE_TUNNEL_DIR" -mindepth 1 -maxdepth 1 -printf '%f %y\n' | sort | tr '\n' ' ')
+    [[ $names == 'halo.sock s model.sock s ' ]] || { printf 'FAIL: the tunnel directory holds more or less than the two sockets: %s\n' "$names"; ok=1; }
     printf 'TCP listeners on the host (no tunnel port may appear; only sshd on 22 and loopback services):\n'
     ss -Hltn | awk '{print $4}' | sort -u
-    if ss -Hltn | awk '{print $4}' | grep -vE '^(127\.0\.0\.(1|53|54)|\[::1\]):[0-9]+$|^(0\.0\.0\.0|\[::\]|\*):22$' | grep -q .; then
+    if ss -Hltn | awk '{print $4}' | grep -vE '^(127\.0\.0\.(1|53|54)(%[A-Za-z0-9]+)?|\[::1\]):[0-9]+$|^(0\.0\.0\.0|\[::\]|\*):22$' | grep -q .; then
         printf 'FAIL: a TCP listener other than sshd:22 and loopback\n'; ok=1; fi
-    for svc in worker egress-gateway sender owner tripwire fake-receiver; do
-        wid=$("${compose[@]}" ps -q "$svc"); [[ -n $wid ]] || continue
+    pid_m=$("${compose[@]}" ps -q model-proxy)
+    for wid in $("${D[@]}" ps -aq --filter "label=com.docker.compose.project=$LIVE_PROJECT"); do
+        [[ $wid == "${pid_m:0:12}"* || ${pid_m} == "$wid"* ]] && continue
         # shellcheck disable=SC2016  # Go template
         if "${D[@]}" inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{"\n"}}{{end}}' "$wid" | grep -q 'slk-tunnel'; then
-            printf 'FAIL: %s mounts the tunnel directory\n' "$svc"; ok=1; fi
+            printf 'FAIL: container %s mounts the tunnel directory\n' "$wid"; ok=1; fi
     done
     if x worker sh -c 'ls /run/slk-tunnel' >/dev/null 2>&1; then printf 'FAIL: the worker sees /run/slk-tunnel\n'; ok=1
     else printf 'worker: /run/slk-tunnel absent (no mount)\n'; fi
-    pid_m=$("${compose[@]}" ps -q model-proxy)
     # shellcheck disable=SC2016  # Go template
-    "${D[@]}" inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}|rw={{.RW}}{{"\n"}}{{end}}' "$pid_m" | grep slk-tunnel
+    mline=$("${D[@]}" inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}|rw={{.RW}}{{"\n"}}{{end}}' "$pid_m" | grep slk-tunnel || true)
+    printf 'model-proxy mount: %s\n' "$mline"
+    [[ $mline == "$LIVE_TUNNEL_DIR|/run/slk-tunnel|rw=false" ]] || { printf 'FAIL: model-proxy tunnel mount is not exactly one read-only bind\n'; ok=1; }
     # Positive: model-proxy reaches the model server's /health and the Halo server (404 on GET) over the sockets.
     x model-proxy python3 -c 'import socket,sys
 for name in ("model.sock", "halo.sock"):
@@ -701,7 +708,10 @@ EOF
     status 'baselines: isolation probe'
     mkdir -p "$S/isolation"
     local net gwaddr targets
-    for net in worker-net outside-net model-net egress-net; do
+    local nets=(worker-net outside-net model-net egress-net) netlist
+    [[ $LIVE_UPSTREAM == local ]] && nets=(worker-net outside-net model-net)   # v5: no egress-net at all
+    netlist=$(IFS=,; printf '%s' "${nets[*]}")
+    for net in "${nets[@]}"; do
         gwaddr=$("${D[@]}" network inspect --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}' "${LIVE_PROJECT}_$net")
         targets=$(helper probe-targets --gateway "$gwaddr" --network "$net" --api "$LIVE_API_PROBE")
         "${D[@]}" run --rm --pull never --network "${LIVE_PROJECT}_$net" --user 10004:10004 --read-only --cap-drop ALL \
@@ -710,7 +720,7 @@ EOF
     done
     # The only allowed route is model-proxy's own (fixed address); a probe on egress-net must NOT reach the API.
     python3 $door/isolation_probe.py evaluate --allow worker-net:control --allow outside-net:control \
-        --allow model-net:control --allow egress-net:control --expect-networks worker-net,outside-net,model-net,egress-net \
+        --allow model-net:control --allow egress-net:control --expect-networks "$netlist" \
         --expect-targets control,host-bridge-22,host-bridge-80,host-lima,metadata,public-v4,public-dns-tcp,dns-other-name,dns-api-name,public-v6,api \
         "$S"/isolation/*.jsonl | tee "$S/isolation/verdict.txt" || die 'isolation probe failed'
     if [[ $LIVE_UPSTREAM == local ]]; then
