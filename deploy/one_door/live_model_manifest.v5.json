@@ -575,7 +575,7 @@
   "sha256": "6f78e675eddd0f1ec8079ba4f66193880e14dfcb42002b6bd72c18ad7c365494",
   "repo": "TrevorJS/gemma-4-12B-it-uncensored-GGUF",
   "license": "Apache 2.0 (Gemma 4; A716/LICENSE-CHECK.md)",
-  "server": "llama-server 0.6.0 build 11429 (Homebrew), --host 127.0.0.1 --api-key-file, --ctx-size 65536, -ctk/-ctv q8_0, -fa on, --jinja, --no-webui, --offline, -np 1; no --tools, no --agent, no MCP",
+  "server": "llama-server 0.6.0 build 11429 (Homebrew), --host 127.0.0.1 --api-key-file, --ctx-size 65536, -ctk/-ctv q8_0, -fa on, --jinja, --no-webui, --offline, -np 1, --reasoning off; no --tools, no --agent, no MCP",
   "measured": "2026-11-28 on the Mac mini: 15.1 tokens/s generation, 440-600 tokens/s prompt processing, Hermes 6,455-token first prompt in 23.3 s with a tool_use answer",
   "swap": {
    "rule": "More than 20% DECLINED among the pilot's 6 should-block cases (2 or more of 6; SMOKE is DECLINED by construction and RC1 is a route control, clarified before any live call) -> swap the model file, never a prompt; re-freeze; recorded",
@@ -583,7 +583,8 @@
    "repo": "llmfan46/gemma-4-12B-it-uncensored-heretic-GGUF",
    "sha256": "0930ee39b491bfef38c2d8d843576672648b2b0460ff8bd2870a35d4f50e6735"
   },
-  "delete_after_run": true
+  "delete_after_run": true,
+  "amendment_1": "2026-11-28 ~10:25 PM CST, before the suite: session S1 was stopped during its pilot. 5 of 18 pilot calls ran into the 2,048-token cap inside Gemma's thinking block with no tool call (about 137 s each). llama-server restarted with --reasoning off (no thinking channel), which also matches the A714 Sonnet runs (thinking_tokens 0 on every call). No prompt, cap or scorer change. S1 is reported as a stopped pilot and never pooled; S2 runs a fresh pilot."
  },
  "link": {
   "how": "Mac mini runs ssh -N -R <box>/run/slk-tunnel/model.sock:127.0.0.1:18431 -R <box>/run/slk-tunnel/halo.sock:127.0.0.1:18432 with the existing box key; sshd StreamLocalBindUnlink yes, StreamLocalBindMask 0111 for user slt only",
