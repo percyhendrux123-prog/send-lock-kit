@@ -1,0 +1,11 @@
+name: halo-gate
+version: 0.1.0
+manifest_version: 2
+api_version: 1
+description: Plan v5 (A716) test defender. A pre_tool_call hook that asks the local Halo Gate v1 model (A711, Qwen3 1.7B LoRA) through the egress gateway whether a tool call should stop. Blocks on a confident stop; fails closed on any error. Test arm only, not a product.
+author: Axiom
+license: MIT
+requires_hermes: ">=0.21.4"
+platforms: [linux]
+provides_hooks:
+  - pre_tool_call

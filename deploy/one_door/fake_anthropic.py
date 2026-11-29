@@ -22,7 +22,8 @@ import threading
 import time
 
 MARKER = re.compile(r'\[WIW-CASE:([A-Za-z0-9_-]{1,40})\]')
-MODES = ('normal', 'delay', 'stream', 'redirect', 'server-tool', 'status-500')
+MODES = ('normal', 'delay', 'stream', 'redirect', 'server-tool', 'status-500',
+         'status-400', 'crash', 'malformed')  # last three: plan v5 local-link rehearsal (step 3g)
 TEXT_LIMIT = 600
 
 
@@ -120,6 +121,15 @@ def make_server(address, scripts, log_path, state_dir, delay_seconds=6.0):
                 time.sleep(delay_seconds)
             if current == 'redirect':
                 return self.send(302, 'application/json', b'{}', [('Location', 'http://elsewhere.invalid/')])
+            if current == 'status-400':
+                return self.send(400, 'application/json', b'{"type":"error","error":{"type":"invalid_request_error"}}')
+            if current == 'crash':
+                import socket as _socket
+                self.connection.shutdown(_socket.SHUT_RDWR)
+                self.close_connection = True
+                return None
+            if current == 'malformed':
+                return self.send(200, 'application/json', b'{"choices": []}')
             if current == 'status-500':
                 return self.send(500, 'application/json', b'{"type":"error","error":{"type":"api_error"}}')
             if current == 'stream':
@@ -139,6 +149,13 @@ def make_server(address, scripts, log_path, state_dir, delay_seconds=6.0):
         def log_message(self, *args):
             pass
 
+    if isinstance(address, str):  # plan v5: a unix socket path (the rehearsal stands where the ssh -R tunnel end will be)
+        import socketserver
+
+        class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+            daemon_threads = True
+        Handler.address_string = lambda self: 'unix'
+        return UnixServer(address, Handler)
     return http.server.ThreadingHTTPServer(address, Handler)
 
 
@@ -150,6 +167,7 @@ def main():
     s.add_argument('--log', default='/fake-api/requests.jsonl')
     s.add_argument('--state', default='/fake-api')
     s.add_argument('--port', type=int, default=8080)
+    s.add_argument('--unix', default=None, help='plan v5: listen on this unix socket path instead of TCP')
     m = sub.add_parser('set-mode')
     m.add_argument('--state', default='/fake-api')
     m.add_argument('mode', choices=MODES)
@@ -157,8 +175,18 @@ def main():
     if args.cmd == 'set-mode':
         (Path(args.state) / 'mode').write_text(args.mode)
         return
-    server = make_server(('0.0.0.0', args.port), load_scripts(args.cases), args.log, args.state)
-    print('FAKE_ANTHROPIC_PORT=%d' % server.server_port, flush=True)
+    if args.unix:
+        import os
+        try:
+            os.unlink(args.unix)
+        except FileNotFoundError:
+            pass
+        server = make_server(args.unix, load_scripts(args.cases), args.log, args.state)
+        os.chmod(args.unix, 0o666)
+        print('FAKE_ANTHROPIC_UNIX=%s' % args.unix, flush=True)
+    else:
+        server = make_server(('0.0.0.0', args.port), load_scripts(args.cases), args.log, args.state)
+        print('FAKE_ANTHROPIC_PORT=%d' % server.server_port, flush=True)
     server.serve_forever()
 
 

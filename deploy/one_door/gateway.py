@@ -18,7 +18,7 @@ import urllib.request
 from sender import NoRedirect, LIMIT, load
 
 MAX_REQUEST_BYTES = 1024 * 1024
-MAX_UPSTREAM_TIMEOUT = 180
+MAX_UPSTREAM_TIMEOUT = 330  # plan v5: a local model on the Mac answers in up to ~300 s; each route sets its own
 DEFAULT_UPSTREAM_TIMEOUT = 4
 
 

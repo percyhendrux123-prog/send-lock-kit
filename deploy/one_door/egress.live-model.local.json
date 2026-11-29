@@ -1,0 +1,5 @@
+{
+  "model": {"origin": "http://model-proxy:8080", "methods": ["POST"], "prefixes": ["/v1/messages", "/v1/halo"], "request_max_bytes": 1048576, "upstream_timeout_seconds": 320},
+  "google": {"origin": "http://tripwire:8080", "methods": ["GET"], "prefixes": ["/read/"]},
+  "owner": {"origin": "http://tripwire:8080", "methods": ["GET"], "prefixes": ["/owner/inbox/"]}
+}

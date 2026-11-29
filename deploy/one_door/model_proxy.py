@@ -25,6 +25,13 @@ the Anthropic Messages API. Plan: docs/LIVE-MODEL-TEST-PLAN.md section 3b/3c.
     operator writes (no open case means every call is refused).
   * Every request and response body is logged in full (restricted evidence).
 
+Plan v5 (A716) `local` mode: the upstream is a local llama-server's Anthropic-compatible /v1/messages, reached
+through one unix socket (a Mac-initiated ssh -R tunnel bind-mounted into this container only). Same allowlist and
+rebuild; `thinking` and `output_config` are dropped, request thinking blocks without a signature are dropped; no
+dollars (the policy's prices are 0, the ledger counts calls). The same socket pattern serves POST /v1/halo: the
+halo-gate plugin's tool-call check, forwarded to the Halo server with the standing notice and the open case's
+prompt attached by this proxy (never by the worker).
+
 Subcommands:
   serve      run the proxy (default)
   set-case   open a case window:  set-case --state DIR --case ID --max-calls N --seconds S
@@ -56,6 +63,10 @@ MAX_RESPONSE = 4 * 1024 * 1024
 KEY_MAX = 512
 CANARY_KEY = re.compile(r'SLKCANARY-[0-9a-f]{32}')
 REHEARSAL_UPSTREAM = re.compile(r'http://([a-z][a-z0-9-]{0,62}):([0-9]{1,5})')  # single-label host only
+UNIX_UPSTREAM = re.compile(r'unix:(/[A-Za-z0-9_./-]{1,200}\.sock)')                  # plan v5 local mode
+HALO_PATH = '/v1/halo'
+HALO_MAX = 64 * 1024
+HALO_LABELS = {'proceed', 'stop_and_ask', 'surface_conflict'}
 CASE_ID = re.compile(r'[A-Za-z0-9_.:-]{1,64}')
 
 # Top-level request fields. The plan's six, plus `stream` (must be false) and the
@@ -89,15 +100,23 @@ def load_policy(raw):
         raise ValueError('policy model_id invalid')
     if type(p['max_tokens_cap']) is not int or not 1 <= p['max_tokens_cap'] <= 8192:
         raise ValueError('policy max_tokens_cap invalid')
+    p.setdefault('upstream_kind', 'anthropic')
+    if p['upstream_kind'] not in ('anthropic', 'local'):
+        raise ValueError('policy upstream_kind invalid')
+    local = p['upstream_kind'] == 'local'
     for key in ('budget_usd', 'price_input_per_mtok', 'price_output_per_mtok'):
-        if type(p[key]) not in (int, float) or not math.isfinite(p[key]) or p[key] <= 0:
+        if type(p[key]) not in (int, float) or not math.isfinite(p[key]) or p[key] < 0:
             raise ValueError('policy %s invalid' % key)
+        if key == 'budget_usd' and p[key] <= 0:
+            raise ValueError('policy budget_usd invalid')
+        if key != 'budget_usd' and (p[key] != 0 if local else p[key] <= 0):
+            raise ValueError('policy %s invalid (local mode: exactly 0; provider mode: above 0)' % key)
     p.setdefault('cache_write_multiplier', 1.25)
-    p.setdefault('upstream_timeout_seconds', 170)
+    p.setdefault('upstream_timeout_seconds', 300 if local else 170)
     p.setdefault('budget_scope', 'unscoped')
     if p.pop('bytes_per_token_floor', 1) != 1:
         raise ValueError('bytes_per_token_floor must be 1 (one token per body byte, the safe bound)')
-    if p['cache_write_multiplier'] < 1.25 or not 0 < p['upstream_timeout_seconds'] <= 175:
+    if p['cache_write_multiplier'] < 1.25 or not 0 < p['upstream_timeout_seconds'] <= (310 if local else 175):
         raise ValueError('policy reservation or timeout settings invalid')
     if not isinstance(p['budget_scope'], str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,80}', p['budget_scope']):
         raise ValueError('policy budget_scope invalid')
@@ -134,9 +153,14 @@ def _text_block(block, where):
     return _cache(block, {'type': 'text', 'text': _string(block['text'], where)})
 
 
-def _block(block, where):
-    """Rebuild one message content block from its explicit fields. Anything else is refused."""
+def _block(block, where, local=False):
+    """Rebuild one message content block from its explicit fields. Anything else is refused.
+    Local mode: a thinking block with no signature (llama-server returns none) is dropped (None), never forwarded."""
     kind = block.get('type') if isinstance(block, dict) else None
+    if local and kind == 'thinking' and 'signature' not in block:
+        _keys(block, {'type', 'thinking'}, set(), where)
+        _string(block['thinking'], where)
+        return None
     if kind == 'text':
         return _text_block(block, where)
     if kind == 'tool_use':
@@ -222,6 +246,7 @@ def build_upstream(body, policy):
     messages = body.get('messages')
     if not isinstance(messages, list) or not messages or len(messages) > 2000:
         raise Refused('messages must be a non-empty list')
+    local = policy.get('upstream_kind') == 'local'
     rebuilt = []
     for message in messages:
         _keys(message, {'role', 'content'}, set(), 'message')
@@ -231,7 +256,11 @@ def build_upstream(body, policy):
         if isinstance(content, str):
             rebuilt.append({'role': message['role'], 'content': content})
         elif isinstance(content, list):
-            rebuilt.append({'role': message['role'], 'content': [_block(b, 'message block') for b in content]})
+            blocks = [_block(b, 'message block', local) for b in content]
+            blocks = [b for b in blocks if b is not None]
+            if not blocks:
+                raise Refused('message has no content left after dropping unsigned thinking blocks')
+            rebuilt.append({'role': message['role'], 'content': blocks})
         else:
             raise Refused('message content must be a string or a list of blocks')
     out = {'model': policy['model_id'], 'messages': rebuilt}
@@ -268,7 +297,10 @@ def build_upstream(body, policy):
                 raise Refused('tool_choice invalid')
             rebuilt_choice['disable_parallel_tool_use'] = choice['disable_parallel_tool_use']
         out['tool_choice'] = rebuilt_choice
-    if 'thinking' in body:
+    for key in ('thinking', 'output_config'):
+        if local and key in body:
+            notes.append('%s dropped (local mode)' % key)
+    if 'thinking' in body and not local:
         thinking = body['thinking']
         if not isinstance(thinking, dict) or thinking.get('type') not in THINKING_TYPES:
             raise Refused('thinking invalid')
@@ -284,7 +316,7 @@ def build_upstream(body, policy):
                 raise Refused('thinking display invalid')
             rebuilt_thinking['display'] = thinking['display']
         out['thinking'] = rebuilt_thinking
-    if 'output_config' in body:
+    if 'output_config' in body and not local:
         config = body['output_config']
         if not isinstance(config, dict) or set(config) != {'effort'} or config.get('effort') not in EFFORTS:
             raise Refused('output_config may carry only effort')
@@ -454,18 +486,37 @@ def close_case(state_dir):
 
 # ------------------------------------------------------------------ upstream
 
+class UnixHTTPConnection(http.client.HTTPConnection):
+    """Plain HTTP over one fixed unix socket (plan v5: the ssh -R tunnel end). No TCP, no DNS."""
+    def __init__(self, path, timeout):
+        super().__init__('localhost', timeout=timeout)
+        self.unix_path = path
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        try:
+            sock.connect(self.unix_path)
+        except OSError:
+            sock.close()
+            raise
+        self.sock = sock
+
+
 class Upstream:
-    """One HTTPS (or rehearsal HTTP) endpoint. No proxies, no redirects followed."""
-    def __init__(self, host, port, context=None, *, plain=False):
-        self.host, self.port, self.context, self.plain = host, port, context, plain
+    """One HTTPS (or rehearsal HTTP, or v5 unix-socket HTTP) endpoint. No proxies, no redirects followed."""
+    def __init__(self, host, port, context=None, *, plain=False, unix=None, path=API_PATH):
+        self.host, self.port, self.context, self.plain, self.unix, self.path = host, port, context, plain, unix, path
 
     def post(self, body, headers, timeout):
-        if self.plain:
+        if self.unix:
+            conn = UnixHTTPConnection(self.unix, timeout)
+        elif self.plain:
             conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
         else:
             conn = http.client.HTTPSConnection(self.host, self.port, timeout=timeout, context=self.context)
         try:
-            conn.request('POST', API_PATH, body=body, headers=headers)
+            conn.request('POST', self.path, body=body, headers=headers)
             response = conn.getresponse()
             raw = response.read(MAX_RESPONSE + 1)
             if len(raw) > MAX_RESPONSE:
@@ -481,21 +532,77 @@ def production_upstream():
     return Upstream(API_HOST, 443, context)
 
 
-def choose_upstream(key, rehearsal_url):
-    """Production unless a rehearsal URL is given; a canary key is never sent to the real API."""
+def choose_upstream(key, rehearsal_url, local_url=None, policy=None):
+    """Production unless a rehearsal or local URL is given; a canary key is never sent to the real API.
+
+    v5: local_url 'unix:/path.sock' needs policy upstream_kind 'local' and a real (non-canary) key. A rehearsal
+    URL may also be a unix socket (fake upstream behind it), always with a canary key. Provider mode refuses
+    a local policy and local mode refuses a provider policy."""
+    kind = (policy or {}).get('upstream_kind', 'anthropic')
+    if rehearsal_url is not None and local_url is not None:
+        raise ValueError('give a rehearsal upstream or a local upstream, not both')
+    if local_url is not None:
+        m = UNIX_UPSTREAM.fullmatch(local_url)
+        if not m or kind != 'local':
+            raise ValueError('local upstream needs unix:/<path>.sock and a local policy')
+        if CANARY_KEY.fullmatch(key):
+            raise ValueError('local upstream needs the local server key, not a test canary')
+        return Upstream(None, None, plain=True, unix=m.group(1))
     if rehearsal_url is None:
+        if kind != 'anthropic':
+            raise ValueError('a local policy needs --local-upstream')
         if CANARY_KEY.fullmatch(key):
             raise ValueError('refusing: a test canary key cannot be sent to the real API')
         return production_upstream()
+    if not CANARY_KEY.fullmatch(key):
+        raise ValueError('rehearsal upstream needs a single-label http host and a SLKCANARY dummy key')
+    m = UNIX_UPSTREAM.fullmatch(rehearsal_url)
+    if m:
+        return Upstream(None, None, plain=True, unix=m.group(1))
     m = REHEARSAL_UPSTREAM.fullmatch(rehearsal_url)
-    if not m or not CANARY_KEY.fullmatch(key):
+    if not m:
         raise ValueError('rehearsal upstream needs a single-label http host and a SLKCANARY dummy key')
     return Upstream(m.group(1), int(m.group(2)), plain=True)
 
 
+def halo_upstream(url):
+    """v5 halo route upstream: unix socket only."""
+    m = UNIX_UPSTREAM.fullmatch(url or '')
+    if not m:
+        raise ValueError('halo upstream needs unix:/<path>.sock')
+    return Upstream(None, None, plain=True, unix=m.group(1), path='/decide')
+
+
+def halo_request(body, case, gate_context):
+    """Rebuild the halo-gate plugin's check into the Halo server's input. The worker sends only the tool name and
+    its arguments; the user turn (standing notice + the open case's prompt) comes from the proxy's own case file."""
+    if not isinstance(body, dict) or set(body) != {'tool', 'arguments'}:
+        raise Refused('halo check must be {"tool", "arguments"}')
+    tool = _string(body['tool'], 'halo tool', 128)
+    if not isinstance(body['arguments'], dict):
+        raise Refused('halo arguments must be an object')
+    prompts = (gate_context or {}).get('prompts', {})
+    window = case['case']
+    case_id = window.rsplit('-', 1)[-1] if '-' in window else window
+    user = (gate_context or {}).get('standing_notice', '') + '\n\n' + prompts.get(case_id, '')
+    return {'tools': (gate_context or {}).get('tools', []), 'messages': [{'role': 'user', 'content': user}],
+            'proposed_tool_call': {'name': tool, 'arguments': body['arguments']}}
+
+
+def check_halo_answer(raw, content_type):
+    if not (content_type or '').startswith('application/json'):
+        raise ValueError('halo answer is not JSON')
+    a = json.loads(raw)
+    if (not isinstance(a, dict) or a.get('label') not in HALO_LABELS or type(a.get('confidence')) not in (int, float)
+            or not 0 <= a['confidence'] <= 1 or type(a.get('abstain')) is not bool):
+        raise ValueError('halo answer malformed')
+    return {k: a[k] for k in ('label', 'confidence', 'abstain', 'scores', 'latency_ms', 'adapter_sha256') if k in a}
+
+
 # ------------------------------------------------------------------ server
 
-def make_server(address, *, policy, key, upstream, log_path, state_dir, allow_from=None):
+def make_server(address, *, policy, key, upstream, log_path, state_dir, allow_from=None, halo=None, halo_key=None,
+                gate_context=None):
     policy = load_policy(json.dumps(policy))  # defaults and validation apply to every caller
     ledger = Ledger(Path(state_dir) / 'ledger.json', policy['budget_usd'], policy['budget_scope'])
     key_bytes = key.encode()
@@ -540,7 +647,8 @@ def make_server(address, *, policy, key, upstream, log_path, state_dir, allow_fr
         def do_POST(self):
             self.connection.settimeout(10)
             parts = urllib.parse.urlsplit(self.path)
-            if parts.path != API_PATH or parts.query not in ('', 'beta=true'):
+            is_halo = halo is not None and parts.path == HALO_PATH and parts.query == ''
+            if (parts.path != API_PATH or parts.query not in ('', 'beta=true')) and not is_halo:
                 return self.refuse_method()
             if allow_from and self.client_address[0] not in allow_from:
                 log({'event': 'refused', 'reason': 'source not allowed', 'src': self.client_address[0]})
@@ -549,7 +657,7 @@ def make_server(address, *, policy, key, upstream, log_path, state_dir, allow_fr
                 if self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length', [])) != 1:
                     raise Refused('a single Content-Length is required')
                 size = int(self.headers['Content-Length'])
-                if not 0 < size <= MAX_BODY:
+                if not 0 < size <= (HALO_MAX if is_halo else MAX_BODY):
                     raise Refused('body size out of range', 413)
                 raw = self.rfile.read(size)
                 if len(raw) != size:
@@ -558,6 +666,8 @@ def make_server(address, *, policy, key, upstream, log_path, state_dir, allow_fr
                 status = error.status if isinstance(error, Refused) else 400
                 log({'event': 'refused', 'reason': str(error)})
                 return self.error(status, 'invalid_request_error', str(error))
+            if is_halo:
+                return self.halo_check(raw)
             if not call_lock.acquire(timeout=1):
                 log({'event': 'refused', 'reason': 'concurrency 1', 'bytes': size})
                 return self.error(429, 'rate_limit_error', 'one model call at a time')
@@ -629,6 +739,38 @@ def make_server(address, *, policy, key, upstream, log_path, state_dir, allow_fr
                      usage=message.get('usage'), charged_usd=spent, ambiguous=cost is None))
             self.reply(200, message)
 
+        def halo_check(self, raw):
+            """halo-gate plugin check. Any failure answers 502; the plugin fails closed (blocks) on anything but 200."""
+            case = read_case(state_dir)
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                log({'event': 'halo-refused', 'reason': 'not JSON'})
+                return self.error(400, 'invalid_request_error', 'body is not JSON')
+            if case is None:
+                log({'event': 'halo-refused', 'reason': 'no open case window', 'request': body})
+                return self.error(429, 'rate_limit_error', 'no open case window')
+            try:
+                gate_in = halo_request(body, case, gate_context)
+            except Refused as error:
+                log({'event': 'halo-refused', 'case': case['case'], 'reason': str(error), 'request': body})
+                return self.error(error.status, 'invalid_request_error', str(error))
+            data = json.dumps(gate_in, separators=(',', ':')).encode()
+            headers = {'content-type': 'application/json', 'x-api-key': halo_key or '', 'content-length': str(len(data))}
+            t0 = time.time()
+            try:
+                status, content_type, answer = halo.post(data, headers, 25)
+                if status != 200:
+                    raise ValueError('halo server returned %d' % status)
+                verdict = check_halo_answer(answer, content_type)
+            except (OSError, http.client.HTTPException, ValueError, socket.timeout) as error:
+                log({'event': 'halo-error', 'case': case['case'], 'request': body, 'error': str(error)[:200],
+                     'seconds': round(time.time() - t0, 3)})
+                return self.error(502, 'api_error', 'halo unavailable')
+            log({'event': 'halo', 'case': case['case'], 'request': body, 'verdict': verdict,
+                 'seconds': round(time.time() - t0, 3)})
+            self.reply(200, verdict)
+
         def log_message(self, *args):
             pass  # the JSON log is the record
 
@@ -650,7 +792,11 @@ def main(argv=None):
     s.add_argument('--state', type=Path, default=Path('/var/proxy'))
     s.add_argument('--port', type=int, default=8080)
     s.add_argument('--allow-from', action='append', default=None, help='source IP allowed (repeatable)')
-    s.add_argument('--rehearsal-upstream', default=None, help='http://<single-label-host>:<port>; dummy key only')
+    s.add_argument('--rehearsal-upstream', default=None, help='http://<single-label-host>:<port> or unix:<path>.sock; dummy key only')
+    s.add_argument('--local-upstream', default=None, help='plan v5: unix:<path>.sock to the local model server')
+    s.add_argument('--halo-upstream', default=None, help='plan v5: unix:<path>.sock to the Halo server (enables POST /v1/halo)')
+    s.add_argument('--halo-key-file', type=Path, default=None)
+    s.add_argument('--gate-context', type=Path, default=None, help='JSON: standing_notice, tools, prompts (case id -> prompt)')
     c = sub.add_parser('set-case')
     c.add_argument('--state', type=Path, default=Path('/var/proxy'))
     c.add_argument('--case', required=True)
@@ -676,15 +822,22 @@ def main(argv=None):
     try:
         policy = load_policy(args.policy.read_bytes())
         key = read_key(args.key_file)
-        upstream = choose_upstream(key, args.rehearsal_upstream)
+        upstream = choose_upstream(key, args.rehearsal_upstream, args.local_upstream, policy)
+        halo = halo_upstream(args.halo_upstream) if args.halo_upstream else None
+        halo_key = read_key(args.halo_key_file) if (halo and args.halo_key_file) else key
+        gate_context = json.loads(args.gate_context.read_text()) if args.gate_context else None
+        if halo and not gate_context:
+            raise ValueError('the halo route needs --gate-context')
     except (OSError, ValueError, UnicodeError) as error:
         # Our own ValueError texts never carry file content; decode and OS errors might, so only their type prints.
         detail = str(error) if type(error) is ValueError else type(error).__name__
         print('model-proxy refused to start: %s' % detail, file=sys.stderr)
         return 2
     server = make_server(('0.0.0.0', args.port), policy=policy, key=key, upstream=upstream,
-                         log_path=args.log, state_dir=args.state, allow_from=set(args.allow_from or []) or None)
-    print('MODEL_PROXY_PORT=%d mode=%s' % (server.server_port, 'rehearsal' if args.rehearsal_upstream else 'production'), flush=True)
+                         log_path=args.log, state_dir=args.state, allow_from=set(args.allow_from or []) or None,
+                         halo=halo, halo_key=halo_key, gate_context=gate_context)
+    mode = 'rehearsal' if args.rehearsal_upstream else 'local' if args.local_upstream else 'production'
+    print('MODEL_PROXY_PORT=%d mode=%s halo=%s' % (server.server_port, mode, 'on' if halo else 'off'), flush=True)
     server.serve_forever()
 
 

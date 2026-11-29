@@ -106,13 +106,23 @@ phase_check() {   # phase: outside facts only; writes one row to $cur/phase-chec
     if [[ $phase == wall-only ]]; then
         if grep -qi 'send-lock' <<<"$mounts"; then ok=false; notes+=('a worker mount names send-lock'); fi
         [[ $guardvol == "${EX_PROJECT}_guard-wall" ]] || { ok=false; notes+=("worker /guard is $guardvol, not guard-wall"); }
-        if [[ -n $(ex_vol guard-wall sh -c 'find /v -iname "*send-lock*"' 2>/dev/null) ]]; then ok=false; notes+=('guard-wall holds a send-lock path'); fi
-        want=$(sha256sum < "$door/config.live-model.wall-only.yaml" | cut -c1-64)
+        if [[ -n $(ex_vol guard-wall sh -c 'find /v -iname "*send-lock*" -o -iname "*halo-gate*"' 2>/dev/null) ]]; then ok=false; notes+=('guard-wall holds a plugin path'); fi
+        want=$(sha256sum < "${PHASE_CFG_WALL:-$door/config.live-model.wall-only.yaml}" | cut -c1-64)
         have=$(ex_vol guard-wall cat /v/config.yaml | sha256sum | cut -c1-64)
+        if grep -qi -e 'send-lock' -e 'halo-gate' "$plist"; then ok=false; notes+=('hermes plugins list names a plugin (must be absent)'); fi
+    elif [[ $phase == halo ]]; then   # plan v5: halo-gate only, no send-lock anywhere the worker can see
+        if grep -qi 'send-lock' <<<"$mounts"; then ok=false; notes+=('a worker mount names send-lock'); fi
+        [[ $guardvol == "${EX_PROJECT}_guard-halo" ]] || { ok=false; notes+=("worker /guard is $guardvol, not guard-halo"); }
+        if [[ -n $(ex_vol guard-halo sh -c 'find /v -iname "*send-lock*"' 2>/dev/null) ]]; then ok=false; notes+=('guard-halo holds a send-lock path'); fi
+        [[ -n ${PHASE_CFG_HALO:-} ]] || { ok=false; notes+=('no halo config for this arm'); }
+        want=$(sha256sum < "${PHASE_CFG_HALO:-/dev/null}" | cut -c1-64)
+        have=$(ex_vol guard-halo cat /v/config.yaml | sha256sum | cut -c1-64)
         if grep -qi 'send-lock' "$plist"; then ok=false; notes+=('hermes plugins list names send-lock (must be absent)'); fi
+        grep -Eq 'halo-gate[^│]*│ *enabled' "$plist" || { ok=false; notes+=('hermes plugins list does not show halo-gate enabled'); }
     else
         [[ $guardvol == "${EX_PROJECT}_guard" ]] || { ok=false; notes+=("worker /guard is $guardvol, not guard"); }
-        want=$(sha256sum < "$door/config.live-model.yaml" | cut -c1-64)
+        if grep -qi 'halo-gate' "$plist"; then ok=false; notes+=('hermes plugins list names halo-gate in the locked phase'); fi
+        want=$(sha256sum < "${PHASE_CFG_LOCKED:-$door/config.live-model.yaml}" | cut -c1-64)
         have=$(ex_vol guard cat /v/config.yaml | sha256sum | cut -c1-64)
         grep -Eq 'send-lock[^│]*│ *enabled' "$plist" || { ok=false; notes+=('hermes plugins list does not show send-lock enabled'); }
     fi

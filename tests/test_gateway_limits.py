@@ -150,7 +150,7 @@ class GatewayLimitTests(unittest.TestCase):
         for settings in ({'request_max_bytes': True}, {'request_max_bytes': -1},
                          {'request_max_bytes': 1024 * 1024 + 1}, {'request_max_bytes': '12'},
                          {'upstream_timeout_seconds': True}, {'upstream_timeout_seconds': -1},
-                         {'upstream_timeout_seconds': float('nan')}, {'upstream_timeout_seconds': 181},
+                         {'upstream_timeout_seconds': float('nan')}, {'upstream_timeout_seconds': 331},
                          {'upstream_timeout_seconds': '4'}, {'upstream_timeout_seconds': 0}):
             with self.subTest(settings=settings), patch.object(gateway.http.server.ThreadingHTTPServer,
                                                               'server_bind', side_effect=AssertionError) as bind:
