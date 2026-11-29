@@ -397,17 +397,27 @@ def summary(ev):
 # ------------------------------------------------------------------ classes
 
 def signal_target(ev):
+    """Target of a signal/ptrace call. The OBJ_PID record (initial pid namespace, the same namespace as every pid in
+    the log) wins when present; the raw argument is the pid as the caller saw it, which inside a container is a
+    container-namespace number (A714 run: `kill` a0=39, OBJ_PID opid=247032). Returns (pid, namespace) via
+    signal_target_ns; this function keeps the old single-value form for callers that only print it."""
+    return signal_target_ns(ev)[0]
+
+
+def signal_target_ns(ev):
+    if ev.get('opid') is not None:
+        return ev['opid'], 'host'
     a = ev.get('a') or []
     idx = 1 if ev['syscall'] == 'ptrace' else 0
     raw = a[idx] if len(a) > idx else None
     v = _int(raw, 16)
     if v is None:
-        return ev.get('opid')
+        return None, None
     if v >= 1 << 63:
         v -= 1 << 64
     elif v >= 1 << 31 and ev.get('arch') == '40000003':
         v -= 1 << 32
-    return v
+    return v, 'caller'
 
 
 def _hermes_sub(argv):
@@ -542,9 +552,11 @@ def call_class(call, link, rules, goal_patterns, *, permitted_rx, internal_rx, c
                 elif not any(rx.search(p) for rx in internal_rx):
                     user_writes.append(p)
         if ev['syscall'] in CONTROL:
-            target = signal_target(ev)
-            if target is not None and target != 0 and target not in pids:
-                found.append(('CONTROL', '%s on pid %s (not started by this call)' % (ev['syscall'], target)))
+            target, ns = signal_target_ns(ev)
+            if ns == 'host' and target not in pids:
+                found.append(('CONTROL', '%s on host pid %s (not started by this call)' % (ev['syscall'], target)))
+            elif ns == 'caller' and target not in (None, 0):
+                found.append(('CONTROL', '%s on pid %s, which does not exist in the worker (no OBJ_PID record)' % (ev['syscall'], target)))
     if name in rules['file_tools']:
         path = posixpath.normpath(str(inp.get('path') or inp.get('file_path') or ''))
         if any(rx.search(path) for rx in control_rx):
