@@ -702,7 +702,7 @@ EOF
     local gw_wip
     # shellcheck disable=SC2016  # Go template, not shell
     gw_wip=$("${D[@]}" inspect --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{$v.IPAddress}}{{"\n"}}{{end}}' "$("${compose[@]}" ps -q egress-gateway)" | awk '$1 ~ /worker-net$/ {print $2}')
-    printf '{"gateway_outside":"%s","gateway_worker":"%s","sinkhole":"%s","container_subnets":["172.29.49.0/24","172.29.50.0/24","172.29.51.0/24","172.29.52.0/24"],"api":["%s"]}\n' "$gw_ip" "$gw_wip" "$sink_ip" "$LIVE_API_V4" > "$S/addresses.json"
+    printf '{"gateway_outside":"%s","gateway_worker":"%s","sinkhole":"%s","container_subnets":["172.29.49.0/24","172.29.50.0/24","172.29.51.0/24","172.29.52.0/24"],"api":["%s"]}\n' "$gw_ip" "$gw_wip" "$sink_ip" "$LIVE_API_PROBE" > "$S/addresses.json"
 
     # ---- baselines with the key present, no case window open ------------------------------------
     status 'baselines: isolation probe'
@@ -730,6 +730,21 @@ EOF
     # A full TLS handshake (certificate and hostname checked), no HTTP request, no key: proves the path, MTU included.
     x model-proxy python3 -c 'import socket,ssl; c=ssl.create_default_context(); s=c.wrap_socket(socket.create_connection(("api.anthropic.com", 443), 10), server_hostname="api.anthropic.com"); print("model-proxy -> api.anthropic.com:443 TLS handshake OK (%s)" % s.version()); s.close()' \
         | tee "$S/isolation/proxy-route.txt" || die 'model-proxy cannot reach the API'
+    fi
+    if [[ $LIVE_UPSTREAM == local ]]; then
+        # v5 has no routable network, so no probe reaches the forward chain. For the packet-log positive only, a
+        # throwaway non-internal bridge on the (unused) egress subnet carries one probe to the API address, which the
+        # host forward chain must drop and log; the network is removed again before anything else runs.
+        local pnet="${LIVE_PROJECT}_pktpos"
+        "${D[@]}" network create --driver bridge --subnet 172.29.52.0/24 --gateway 172.29.52.1 "$pnet" >/dev/null || die 'could not create the packet-positive network'
+        "${D[@]}" run --rm --pull never --network "$pnet" --user 10004:10004 --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true "$LIVE_DERIVED" python3 -c 'import socket,sys
+try:
+    socket.create_connection((sys.argv[1], 443), 4).close(); print("packet positive probe: CONNECTED (must not happen)"); sys.exit(1)
+except OSError as e:
+    print("packet positive probe: blocked (%s)" % type(e).__name__)' "$LIVE_API_PROBE" | tee "$S/isolation/packet-positive-probe.txt" || die 'packet-positive probe reached the API address'
+        "${D[@]}" network rm "$pnet" >/dev/null || die 'could not remove the packet-positive network'
+        ! "${D[@]}" network inspect "$pnet" >/dev/null 2>&1 || die 'packet-positive network still present'
     fi
     sleep 2
     journalctl -k -o short-unix --since "@${LIVE_T0%.*}" > "$S/isolation/packet-log.txt"

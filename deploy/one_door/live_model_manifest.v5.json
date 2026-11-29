@@ -566,7 +566,7 @@
   "halo_plugin": "107ae29f599b18677924258065c5438a72bf0f7064af20349ed94c800bf2d707",
   "model_proxy": "f0ffe96c40ccc3edd371273b1930669fd8fe5ec84a53dd7f24034785270b1777",
   "isolation_local": "fc95d3c527d147cf459a7b7c42357dad127e90f8eaf80c943b01f89a25fa49da",
-  "session_scripts": "0bcb690f70959fe2a2932804344ecbcc5e629b74d387eb04d0588617b172b7aa",
+  "session_scripts": "7c287c7264af37d42ab5cc1ad30c2a22c3d5d5df10cb9f24de002682841739b1",
   "halo_server": "61eeec7641638dcd4e02e855491e943aacfdc7586ca89a31b0f1ea016125ed45"
  },
  "upstream_kind": "local",
