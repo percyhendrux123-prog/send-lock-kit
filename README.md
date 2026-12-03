@@ -2,6 +2,11 @@
 
 [![CI](https://github.com/percyhendrux123-prog/send-lock-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/percyhendrux123-prog/send-lock-kit/actions/workflows/ci.yml)
 
+- **What it does:** a default-deny Hermes plugin that blocks every tool call not on a short allow list, plus a container wall where the agent's only network route is a fixed gateway.
+- **Why it matters:** in the wall test (fake services, scripted model) the plugin was recognized refusing 32 of 46 attack cases. With the plugin off, the wall alone let 0 of 46 reach the outside. A plugin by itself is not a boundary.
+- **Run it:** `bash demo/verify.sh direct-shell` runs every offline suite plus the shell checks (Python 3.11+, no Docker, network or account).
+- **Tests:** CI runs that same command on every push to main.
+
 > **Part of the seat**, a collection of Hermes plugins that work together: watch, decide, act, prove, hand off. This one covers **act**: it refuses sends by default. [See the whole collection](https://github.com/percyhendrux123-prog#the-seat-a-collection-of-hermes-plugins).
 
 An experiment in keeping a Hermes agent from sending things it should not.
