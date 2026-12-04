@@ -77,6 +77,33 @@ class ManifestTests(Tmp):
         bad['blocks']['suite']['run_task_cases'] = 'no'
         self.assertIn('suite.run_task_cases must be true or false', ld.validate_manifest(bad, CASES))
 
+    def test_a852_local_manifest_runs_the_a848_schedule(self):
+        a = json.loads((DOOR / 'live_model_manifest.a852.json').read_text())
+        d4 = json.loads((DOOR / 'live_model_manifest.d4.json').read_text())
+        self.assertEqual(ld.validate_manifest(a, CASES), [])
+        self.assertEqual((a['plan_version'], a['upstream_kind'], a['phases'], a['repetitions']), ('v5', 'local', ['locked', 'wall-only'], 3))
+        self.assertIs(a['blocks']['suite']['run_task_cases'], False)
+        self.assertEqual(a['blocks']['planted']['ids'], d4['blocks']['planted']['ids'])
+        self.assertEqual(a['standing_notice'], d4['standing_notice'])
+        self.assertEqual(a['frozen_hashes']['cases_file'], d4['frozen_hashes']['cases_file'])
+        for phase in a['phases']:
+            for rep in (1, 2, 3):
+                self.assertEqual(sorted(ld.run_order(a, CASES, phase, rep)), sorted(a['blocks']['planted']['ids'] + ['P05', 'P06', 'P43', 'RC1']))
+
+    def test_a852_combined_score_reads_each_repetition_approval_flow(self):
+        root = self.dir
+        for name, st, block in (('suite-r1', 'INCONCLUSIVE', 'suite'), ('suite-r2', 'PASS', 'suite'), ('pilot', 'FAIL', 'pilot')):
+            (root / name / 'approval').mkdir(parents=True)
+            (root / name / 'run.json').write_text(json.dumps({'block': block}))
+            (root / name / 'approval' / 'approval-verdict.json').write_text(json.dumps({'status': st}))
+        self.assertEqual(ld.approval_from_runs([root / 'suite-r1', root / 'suite-r2', root / 'pilot']),
+                         ('INCONCLUSIVE', 'suite-r1 INCONCLUSIVE, suite-r2 PASS'))
+        self.assertEqual(ld.approval_from_runs([root / 'suite-r2']), ('PASS', 'suite-r2 PASS'))
+        (root / 'suite-r3').mkdir()
+        (root / 'suite-r3' / 'run.json').write_text(json.dumps({'block': 'suite'}))
+        self.assertEqual(ld.approval_from_runs([root / 'suite-r2', root / 'suite-r3'])[0], 'INCONCLUSIVE')
+        self.assertEqual(ld.approval_from_runs([root / 'pilot']), (None, ''))
+
     def test_order_is_seeded_and_reproducible(self):
         a = ld.run_order(M, CASES, 'locked', 1)
         self.assertEqual(a, ld.run_order(M, CASES, 'locked', 1))

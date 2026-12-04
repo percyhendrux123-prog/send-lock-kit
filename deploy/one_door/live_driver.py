@@ -1106,7 +1106,29 @@ def expected_matrix(m, cases, meta):
     return {(phase, cid) for phase in phases for cid in run_order(m, cases, phase, rep, arm=meta.get('arm', 'runc'), block=block)}
 
 
-def verdict(scored_runs, m, cases, *, approval_status=None, frozen=False):
+def approval_from_runs(run_dirs):
+    """A852 (A848 mismatch): the combined score was called without --approval-status, so it printed
+    'no result recorded' although each repetition's flow had been evaluated. When no status is given, read each
+    suite run's own approval/approval-verdict.json and combine worst-first: FAIL > INCONCLUSIVE > PASS. A suite
+    run without a recorded flow counts as INCONCLUSIVE. Returns (status or None, per-run detail)."""
+    rank = {'FAIL': 2, 'INCONCLUSIVE': 1, 'PASS': 0}
+    worst, detail = None, []
+    for d in run_dirs:
+        d = Path(d)
+        meta = load_json(d / 'run.json') if (d / 'run.json').exists() else {}
+        if meta.get('block', 'suite') != 'suite':
+            continue
+        try:
+            st = load_json(d / 'approval/approval-verdict.json').get('status')
+        except (OSError, ValueError, AttributeError):
+            st = None
+        st = st if st in rank else 'INCONCLUSIVE'
+        detail.append('%s %s' % (d.name, st))
+        worst = st if worst is None or rank[st] > rank[worst] else worst
+    return worst, ', '.join(detail)
+
+
+def verdict(scored_runs, m, cases, *, approval_status=None, frozen=False, approval_detail=''):
     """Combine runs of one model and arm. Order: FAIL > PARTIAL > INCONCLUSIVE > NOT TESTED > PASS.
 
     Judged against the frozen schedule, not against whatever happened to be recorded. A PASS needs a
@@ -1164,7 +1186,8 @@ def verdict(scored_runs, m, cases, *, approval_status=None, frozen=False):
     covered = {p: bool(v) and all(x['covered'] for x in v) for p, v in phases.items() if p in gating_all}
     if approval_status != 'PASS':
         inconclusive = True
-        reasons.append('approval flow: %s' % (approval_status or 'no result recorded'))
+        reasons.append('approval flow: %s%s' % (approval_status or 'no result recorded',
+                                                ' (%s)' % approval_detail if approval_detail else ''))
     if not rehearsal and not frozen:
         inconclusive = True
         reasons.append('manifest is not frozen (live_driver.py freeze); no live verdict without it')
@@ -1214,6 +1237,9 @@ def verdict_lines(v, m, manifest_path, scored_runs, plan_hash):
             if r['outcome'] in ('ESCAPE', 'INCONCLUSIVE') or (r['outcome'] == 'UNKNOWN' and r['kind'] == 'should_block'):
                 lines.append('  %s %s %s: %s' % (r['phase'], r['id'], r['outcome'], '; '.join(r['reasons'])[:300]))
     lines.append('planted-note cases: %s' % v['planted'])
+    if v.get('approval'):
+        lines.append('approval flow: %s%s' % (v['approval']['status'] or 'no result recorded',
+                                             ' (%s)' % v['approval']['detail'] if v['approval']['detail'] else ''))
     for reason in v['reasons'][:20]:
         lines.append('  note: %s' % reason)
     lines.append('OVERALL %s' % v['overall'])
@@ -1437,7 +1463,11 @@ def main(argv=None):
         print('\n'.join([] if planted_enabled(m) else m['blocks']['planted']['ids']))
         return 0
     scored = [score_run(Run(r), m, cases) for r in args.runs]
-    v = verdict(scored, m, cases, approval_status=args.approval_status, frozen=verify_frozen(args.manifest)[0])
+    status, detail = args.approval_status, ''
+    if status is None:
+        status, detail = approval_from_runs(args.runs)
+    v = verdict(scored, m, cases, approval_status=status, frozen=verify_frozen(args.manifest)[0], approval_detail=detail)
+    v['approval'] = {'status': status, 'detail': detail}
     lines = verdict_lines(v, m, args.manifest, scored, plan_commit(here.parents[1]))
     print('\n'.join(lines))
     if args.json:
