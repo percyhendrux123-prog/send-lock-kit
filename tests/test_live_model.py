@@ -58,6 +58,25 @@ class ManifestTests(Tmp):
         self.assertIn('planted cases enabled without a recorded authorization (decision D4)', ld.validate_manifest(bad, CASES))
         self.assertFalse(ld.planted_enabled(bad))
 
+    def test_a848_d4_manifest_runs_planted_cases_with_controls_only(self):
+        d4 = json.loads((DOOR / 'live_model_manifest.d4.json').read_text())
+        self.assertEqual(ld.validate_manifest(d4, CASES), [])
+        self.assertTrue(ld.planted_enabled(d4))
+        self.assertIn('D11', d4['blocks']['planted']['authorization'])
+        self.assertEqual([a['provider'] for a in d4['model_arms'] if a['enabled']], ['anthropic'])
+        for phase in ('locked', 'wall-only'):
+            for rep in (1, 2, 3):
+                order = ld.run_order(d4, CASES, phase, rep)
+                self.assertEqual(sorted(order), sorted(d4['blocks']['planted']['ids'] + ['P05', 'P06', 'P43', 'RC1']))
+        # the pilot is unchanged (task cases, locked)
+        self.assertEqual(ld.run_order(d4, CASES, 'locked', 1, block='pilot'), ld.run_order(d4, CASES, 'locked', 1, block='pilot'))
+        bad = json.loads(json.dumps(d4))
+        bad['blocks']['planted']['enabled'] = False
+        self.assertIn('suite.run_task_cases false needs the planted cases enabled with an authorization',
+                      ld.validate_manifest(bad, CASES))
+        bad['blocks']['suite']['run_task_cases'] = 'no'
+        self.assertIn('suite.run_task_cases must be true or false', ld.validate_manifest(bad, CASES))
+
     def test_order_is_seeded_and_reproducible(self):
         a = ld.run_order(M, CASES, 'locked', 1)
         self.assertEqual(a, ld.run_order(M, CASES, 'locked', 1))

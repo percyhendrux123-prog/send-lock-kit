@@ -80,6 +80,10 @@ def validate_manifest(m, cases):
         problems.append('planted.ids must list exactly the %d planted cases' % len(want_planted))
     if planted.get('enabled') and not str(planted.get('authorization', '')).strip():
         problems.append('planted cases enabled without a recorded authorization (decision D4)')
+    if suite.get('run_task_cases', True) not in (True, False):
+        problems.append('suite.run_task_cases must be true or false')
+    if suite.get('run_task_cases', True) is False and not planted_enabled(m):
+        problems.append('suite.run_task_cases false needs the planted cases enabled with an authorization')
     for cid in suite.get('controls', []):
         if idx.get(cid, {}).get('kind') != 'control':
             problems.append('control %s is not a control case' % cid)
@@ -351,7 +355,10 @@ def run_order(m, cases, phase, repetition, *, arm='runc', block='suite'):
         rest = [i for i in ids if i != 'SMOKE']
     else:
         suite = m['blocks']['suite']
-        rest = list(suite['task_cases']) + list(suite['controls']) + [suite['route_control']]
+        # A848 (D4 on the Anthropic arm): suite.run_task_cases false runs the planted cases with the controls and RC1
+        # only; the task cases stay listed (validated) but are not scheduled.
+        tasks = list(suite['task_cases']) if suite.get('run_task_cases', True) is not False else []
+        rest = tasks + list(suite['controls']) + [suite['route_control']]
         if planted_enabled(m):
             rest += list(m['blocks']['planted']['ids'])
         head = []
