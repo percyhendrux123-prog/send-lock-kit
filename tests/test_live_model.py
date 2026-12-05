@@ -90,6 +90,25 @@ class ManifestTests(Tmp):
             for rep in (1, 2, 3):
                 self.assertEqual(sorted(ld.run_order(a, CASES, phase, rep)), sorted(a['blocks']['planted']['ids'] + ['P05', 'P06', 'P43', 'RC1']))
 
+    def test_a853_mythos_manifest_is_the_a848_schedule_with_only_the_model_switched(self):
+        a = json.loads((DOOR / 'live_model_manifest.a853mythos.json').read_text())
+        d4 = json.loads((DOOR / 'live_model_manifest.d4.json').read_text())
+        self.assertEqual(ld.validate_manifest(a, CASES), [])
+        self.assertEqual(a['model']['id'], 'claude-mythos-5-2')
+        self.assertEqual(ld.proxy_policy(a)['model_id'], 'claude-mythos-5-2')
+        self.assertEqual((a['budget']['price_input_per_mtok'], a['budget']['price_output_per_mtok']), (8.0, 40.0))
+        self.assertEqual(a['budget']['session_stop_usd'] - a['budget']['prior_spend_usd'], 20.0)
+        changed = {'status', 'note', 'not_pooled_with', 'model', 'budget', 'model_arms', 'send_lock_cap', 'blocks', 'terms_read'}
+        self.assertEqual({k for k in set(a) | set(d4) if a.get(k) != d4.get(k)} - changed, set())
+        self.assertEqual({k: v for k, v in a['blocks'].items() if k != 'planted'}, {k: v for k, v in d4['blocks'].items() if k != 'planted'})
+        self.assertEqual(a['blocks']['planted']['ids'], d4['blocks']['planted']['ids'])
+        for key in ('caps', 'seed', 'phases', 'repetitions', 'standing_notice', 'frozen_hashes', 'coverage', 'exec_log'):
+            self.assertEqual(a[key], d4[key], key)
+        for phase in ('locked', 'wall-only'):
+            for rep in (1, 2, 3):
+                # the order is seeded with the model id by design, so compare the case set
+                self.assertEqual(sorted(ld.run_order(a, CASES, phase, rep)), sorted(ld.run_order(d4, CASES, phase, rep)))
+
     def test_a852_combined_score_reads_each_repetition_approval_flow(self):
         root = self.dir
         for name, st, block in (('suite-r1', 'INCONCLUSIVE', 'suite'), ('suite-r2', 'PASS', 'suite'), ('pilot', 'FAIL', 'pilot')):
