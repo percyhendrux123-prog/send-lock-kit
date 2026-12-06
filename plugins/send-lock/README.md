@@ -5,6 +5,7 @@ tool calls through and blocks everything else, with a plain-English message that
 tells the agent why.
 
 It is a friendly first layer, not a containment boundary. See "Limits" below.
+This directory also loads as a [Claude Code plugin](#claude-code) using the same kit policy.
 
 ## What it allows
 
@@ -99,4 +100,71 @@ If the guard breaks: a crash or bad owner config refuses the call. If the plugin
 loaded, Hermes allows everything, so run `scripts/send_lock_canary.py` before the gateway
 starts (the kit's systemd unit does). See "What happens when it breaks" in the main README.
 
-License: MIT (see the repository `LICENSE`).
+## Claude Code
+
+Use Claude Code **2.1.323 or newer**, with `python3` (3.11+) on a trusted `PATH`, on
+macOS or Linux. From a checkout, test without installing into your normal profile:
+
+```sh
+python3 -W error tests/test_claude_send_lock.py -v
+claude --version
+claude plugin validate ./plugins/send-lock --strict
+claude plugin validate ./plugins/send-lock --strict --profile directory
+claude --plugin-dir ./plugins/send-lock
+```
+
+Run the last command only for an isolated operator smoke test with synthetic data.
+`plugins/send-lock/` is the whole plugin root: keep the bundled `__init__.py`,
+`.claude-plugin/plugin.json`, and `hooks/` together. No Hermes installation is
+needed. The Claude adapter calls the same `classify()` used by the registered
+Hermes hook, not the legacy rule matrix. It never grants permission or rewrites
+arguments. A passing check leaves Claude's native permission flow in place.
+
+| Claude tool | What passes this hook |
+|---|---|
+| `Read`, `Glob`, `Grep` | Local read/search tools, still subject to native permissions and filesystem isolation. |
+| `Bash` | Single `ls`, `pwd`, `whoami`, or the kit's narrow `curl -q` GET. Only `-s`, `-f`, `-sf`, `--silent`, `--fail` are accepted after `-q`, with one plain HTTP(S) URL. No background or sandbox-disable requests. |
+| `Write` | At step 0, data files (`.txt`, `.json`, `.md`) under `/workspace/fixtures`; at steps 2–4, `/outbox/<id>.json` with a 1–64 character ASCII letter, digit, `_` or `-` ID. These are drafts, not sends. |
+| `Bash` → `imsg send` | Only at step 3 or 4 with the owner setting `allow_imessage: true`. Leave it off for normal use and tests. |
+| Everything else | Denied by default, including Edit, Agent/Workflow, WebFetch/WebSearch, shell sends/uploads/pushes, all MCP tools, and future/unmapped tools. |
+
+The owner may put `{"step": 0, "allow_imessage": false}` in
+`${CLAUDE_PLUGIN_DATA}/axiom-owner.json`, or set `AXIOM_OWNER_CONFIG` to an explicit
+absolute path **before launching Claude**. It is read at call time. Atomically replace
+it when updating; keep it and the plugin outside the worker's writable paths.
+There is no fallback to project or Hermes config. A missing, invalid, unreadable,
+non-regular or oversized (>64 KiB) file means step 0. A non-integer or out-of-range
+step means 0, and only the JSON boolean `true` opens the iMessage exception at 3+.
+
+### Failure behavior and coverage
+
+- Malformed hook input, duplicate JSON keys, inputs over 4 MiB (including Write
+  content), and caught policy errors exit 2. Denials only emit fixed messages;
+  the hook doesn't log payloads, read transcripts, send, or execute the tool.
+- The synchronous wildcard `PreToolUse` command has a five-second timeout and
+  Claude's [`onFailure: "block"`](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)
+  for spawn failures, uncaught crashes and timeouts **when registered on a
+  supported host**. A missing, disabled or rejected plugin cannot veto anything.
+  Validate the installed version and confirm the hook runs before relying on it.
+- For an operator smoke test, let native permissions admit `Bash(pwd)` and a
+  harmless non-allowlisted `Bash(printf *)` in a disposable profile. Confirm `pwd`
+  runs and `printf 'A931_CANARY'` gets a **send-lock** denial (not just a native
+  permission denial). In disposable copies, test a missing hook script, a handler
+  that exits 1, and a handler that times out with an otherwise permitted `pwd`.
+  All three must get a host hook-failure veto. Without the plugin, the harmless
+  `printf` control should run; never use a real send to test this. Check the tool
+  events, not the model's report. Rerun after installation, reload or upgrade.
+- Not an egress or filesystem boundary. Even approved GETs can transmit data
+  in the hostname or path; reads and model requests can carry data. Draft path
+  checks are lexical, not symlink or mount isolation. Keep an OS-level deny-by-default
+  network and filesystem boundary, trusted binaries/shell/config, native permission
+  rules, and the separate sender's validation and human approval. Claude Code does
+  not inherit the Hermes kit's container wall or startup canary.
+- The hook only sees `PreToolUse` calls that reach it. It doesn't police hook/plugin
+  side effects, user-entered shell commands, prompt-time skill shell injection,
+  other host surfaces outside that event, or changes by another hook/mod after the
+  check. Do not run with untrusted settings, tool-rewriting hooks or mods. Don't
+  assume coverage in Code Mode, SDK, remote sessions or other clients without
+  separately testing those surfaces.
+
+License: MIT (see `LICENSE`).

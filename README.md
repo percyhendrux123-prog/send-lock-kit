@@ -165,7 +165,9 @@ runs all suites plus shell syntax checks in one go.
 
 ## Install the plugin
 
-The plugin is `plugins/send-lock/` (manifest `plugin.yaml`, entry point
+Using Claude Code? See [the Claude Code setup and coverage limits](plugins/send-lock/README.md#claude-code).
+
+For Hermes, the plugin is `plugins/send-lock/` (manifest `plugin.yaml`, entry point
 `__init__.py`, registers one `pre_tool_call` hook). Its own README has the
 details and a disclosure of what it reads and writes. From a checkout:
 

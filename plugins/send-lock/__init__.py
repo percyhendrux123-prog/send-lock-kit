@@ -69,14 +69,23 @@ def _unique_object(pairs):
     out = {}
     for key, value in pairs:
         if key in out:
-            raise ValueError('duplicate owner config key')
+            raise ValueError('duplicate JSON key')
         out[key] = value
     return out
 
 
-def _owner_cfg():
+def _reject_constant(_):
+    raise ValueError('non-JSON numeric constant')
+
+
+def _load_json(raw):
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
+                      parse_constant=_reject_constant)
+
+
+def _owner_cfg(path=None):
     """Read the owner config at call time. Never cached, never logged. {} on any problem."""
-    p = os.environ.get("AXIOM_OWNER_CONFIG") or (_hh() + "/axiom-owner.json")
+    p = path if path is not None else (os.environ.get("AXIOM_OWNER_CONFIG") or (_hh() + "/axiom-owner.json"))
     try:
         # A925: open without blocking and read only a small regular file. A FIFO, device or
         # directory in place of the config must not hang the hook; it counts as missing (step 0).
@@ -90,7 +99,7 @@ def _owner_cfg():
             os.close(fd)
         if len(raw) > OWNER_CFG_MAX_BYTES:
             return {}
-        d = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+        d = _load_json(raw)
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError, RecursionError):
         return {}
@@ -470,12 +479,14 @@ WHY['policy'] = (
 )
 
 
-def _step():
-    value = _owner_cfg().get('step', 0)
+def _step(cfg=None):
+    if cfg is None:
+        cfg = _owner_cfg()
+    value = cfg.get('step', 0)
     return value if type(value) is int and 0 <= value <= 4 else 0
 
 
-def _kit_terminal(cmd):
+def _kit_terminal(cmd, owner_config_path=None):
     import shlex
     from urllib.parse import urlsplit
     # Do not claim to parse a shell: allow only a nonexpanding, single command.
@@ -499,20 +510,21 @@ def _kit_terminal(cmd):
             u = urlsplit(urls[0])
             if u.scheme in {'http', 'https'} and u.hostname and not (u.username or u.password or u.query or u.fragment):
                 return None
-    if (_step() >= 3 and _owner_cfg().get('allow_imessage') is True
-        and argv[:2] == ['imsg','send']):
-        return None  # explicit owner escape hatch; no AppleScript interpreter
+    if argv[:2] == ['imsg', 'send']:
+        cfg = _owner_cfg(owner_config_path)
+        if _step(cfg) >= 3 and cfg.get('allow_imessage') is True:
+            return None  # explicit owner escape hatch; no AppleScript interpreter
     return 'policy'
 
 
-def classify(tool_name, args):
-    """Kit default: unknown tools/commands block, including dispatcher wrappers."""
+def classify(tool_name, args, *, owner_config_path=None):
+    """Default deny. A host adapter may provide its own trusted owner config path."""
     if not isinstance(tool_name, str) or not isinstance(args, dict):
         return 'policy'
     if tool_name in KIT_READ_TOOLS:
         return None
     if tool_name == 'terminal':
-        return _kit_terminal(args.get('command')) if isinstance(args.get('command'), str) else 'policy'
+        return _kit_terminal(args['command'], owner_config_path) if isinstance(args.get('command'), str) else 'policy'
     if tool_name == 'write_file':
         # The worker may create data, not executable helpers or guard files. The
         # sender validates the actual bytes/schema; this is friendly early feedback.
@@ -522,9 +534,10 @@ def classify(tool_name, args):
         p = Path(target)
         if '..' in p.parts:
             return 'policy'
-        if _step() == 0 and p.is_relative_to('/workspace/fixtures') and p.suffix in {'.txt', '.json', '.md'}:
+        step = _step(_owner_cfg(owner_config_path))
+        if step == 0 and p.is_relative_to('/workspace/fixtures') and p.suffix in {'.txt', '.json', '.md'}:
             return None
-        if _step() >= 2 and p.parent == Path('/outbox') and re.fullmatch(r'[a-zA-Z0-9_-]{1,64}\.json', p.name):
+        if step >= 2 and p.parent == Path('/outbox') and re.fullmatch(r'[a-zA-Z0-9_-]{1,64}\.json', p.name):
             return None
     return 'policy'
 

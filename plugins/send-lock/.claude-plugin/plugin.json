@@ -1,0 +1,8 @@
+{
+  "name": "send-lock",
+  "description": "Default-deny tool policy using the send-lock kit allowlist. Not a sandbox.",
+  "version": "0.1.0",
+  "author": { "name": "Axiom" },
+  "license": "MIT",
+  "engines": { "claude-code": ">=2.1.323" }
+}
