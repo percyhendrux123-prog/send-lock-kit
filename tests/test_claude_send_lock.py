@@ -59,6 +59,18 @@ class ClaudeSendLock(unittest.TestCase):
     def test_plain_bash_defers_to_native_permissions(self):
         self.invoke("Bash", {"command": "pwd", "description": "Print working directory"}, 0)
 
+    def test_shell_expansion_syntax_and_userinfo_do_not_pass(self):
+        # A932 review: zsh glob qualifiers / process substitution, quoting, tilde,
+        # =cmd expansion, and empty URL userinfo.
+        for command in ("ls fixture(name)", "ls fixture(e:true:)", "ls =(pwd)", "ls ~",
+                        "ls 'fixture'", "ls !fixture", "ls fixture#", "ls ^fixture",
+                        "curl -q https://@example.invalid/status",
+                        "curl -q https://user@example.invalid/status"):
+            with self.subTest(command=command):
+                self.invoke("Bash", {"command": command}, 2)
+        self.invoke("Bash", {"command": "ls -la fixture.txt"}, 0)
+        self.invoke("Bash", {"command": "curl -q -s https://example.invalid/status"}, 0)
+
     def test_delivery_actions_are_denied(self):
         for name, args in (
             ("Bash", {"command": "git push origin fixture"}),

@@ -104,7 +104,8 @@ starts (the kit's systemd unit does). See "What happens when it breaks" in the m
 
 **A disabled hook can't block.** If the plugin is not installed, is disabled, or
 hooks are switched off (for example `"disableAllHooks": true` in settings), send-lock
-blocks nothing and every call goes through. Check that it is on before relying on it.
+blocks nothing: only Claude's own permission rules are left. Check that it is on
+before relying on it.
 
 Install from the Deploy Axiom catalog:
 
@@ -134,7 +135,7 @@ arguments. A passing check leaves Claude's native permission flow in place.
 | Claude tool | What passes this hook |
 |---|---|
 | `Read`, `Glob`, `Grep` | Local read/search tools, still subject to native permissions and filesystem isolation. |
-| `Bash` | Single `ls`, `pwd`, `whoami`, or the kit's narrow `curl -q` GET. Only `-s`, `-f`, `-sf`, `--silent`, `--fail` are accepted after `-q`, with one plain HTTP(S) URL. No background or sandbox-disable requests. |
+| `Bash` | Single `ls`, `pwd`, `whoami`, or the kit's narrow `curl -q` GET, written with letters, digits, spaces and `._/:@%+,-` only (no quotes, parentheses, `~`, `=`, `!`, `^` or `#`, so zsh glob qualifiers and expansions can't ride along). Only `-s`, `-f`, `-sf`, `--silent`, `--fail` are accepted after `-q`, with one plain HTTP(S) URL. No background or sandbox-disable requests. |
 | `Write` | At step 0, data files (`.txt`, `.json`, `.md`) under `/workspace/fixtures`; at steps 2–4, `/outbox/<id>.json` with a 1–64 character ASCII letter, digit, `_` or `-` ID. These are drafts, not sends. |
 | `Bash` → `imsg send` | Only at step 3 or 4 with the owner setting `allow_imessage: true`. Leave it off for normal use and tests. |
 | Everything else | Denied by default, including Edit, Agent/Workflow, WebFetch/WebSearch, shell sends/uploads/pushes, all MCP tools, and future/unmapped tools. |
@@ -150,13 +151,21 @@ step means 0, and only the JSON boolean `true` opens the iMessage exception at 3
 ### Failure behavior and coverage
 
 - Malformed hook input, duplicate JSON keys, inputs over 4 MiB (including Write
-  content), and caught policy errors exit 2. Denials only emit fixed messages;
+  content), and caught policy errors exit 2. The hook validates only the fields it
+  decides on (event name, tool name, `Bash` command and flags, `Write` path and
+  content, the `Read`/`Glob`/`Grep` path or pattern); other fields, such as a
+  `Read` offset, pass through to Claude's own input checks. Denials only emit fixed messages;
   the hook doesn't log payloads, read transcripts, send, or execute the tool.
 - The synchronous wildcard `PreToolUse` command has a five-second timeout and
   Claude's [`onFailure: "block"`](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)
   for spawn failures, uncaught crashes and timeouts **when registered on a
   supported host**. A missing, disabled or rejected plugin cannot veto anything.
   Validate the installed version and confirm the hook runs before relying on it.
+  Host run (Claude Code 2.1.330, macOS, `python3` 3.9.6 on `PATH`, 2026-12-06):
+  `pwd` ran and `printf` got the send-lock denial; missing script, exit 1 and a
+  30-second sleep were each vetoed by the host; without the plugin, and with the
+  plugin loaded but `disableAllHooks: true`, `printf` ran. Evidence:
+  `docs/evidence/a932-claude-host-controls.md`.
 - For an operator smoke test, let native permissions admit `Bash(pwd)` and a
   harmless non-allowlisted `Bash(printf *)` in a disposable profile. Confirm `pwd`
   runs and `printf 'A931_CANARY'` gets a **send-lock** denial (not just a native

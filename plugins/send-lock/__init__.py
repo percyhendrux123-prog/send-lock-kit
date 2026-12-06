@@ -486,6 +486,9 @@ def _step(cfg=None):
     return value if type(value) is int and 0 <= value <= 4 else 0
 
 
+_LITERAL_CMD = re.compile(r'[A-Za-z0-9 ._/:@%+,-]+')
+
+
 def _kit_terminal(cmd, owner_config_path=None):
     import shlex
     from urllib.parse import urlsplit
@@ -498,17 +501,22 @@ def _kit_terminal(cmd, owner_config_path=None):
         return 'policy'
     if not argv:
         return 'policy'
-    if argv[0] in {'ls', 'pwd', 'whoami'}:
+    # ls/pwd/whoami/curl: literal characters only. zsh (and others) expand (), =, ~,
+    # !, ^, # and quotes in ways a lexical check cannot follow, e.g. glob qualifiers
+    # that run code. The owner-only imsg escape hatch below keeps quoting.
+    literal = bool(_LITERAL_CMD.fullmatch(cmd))
+    if argv[0] in {'ls', 'pwd', 'whoami'} and literal:
         return None
     # A no-query GET remains network-gated. No redirects, uploads, extra requests,
     # output paths, options files, proxies, environment changes or arbitrary flags.
     # -q must be first: otherwise curl can load an ambient curlrc before it.
-    if argv[:2] == ['curl', '-q']:
+    if literal and argv[:2] == ['curl', '-q']:
         urls = [x for x in argv[2:] if not x.startswith('-')]
         opts = [x for x in argv[2:] if x.startswith('-')]
         if len(urls) == 1 and all(x in {'-s', '-f', '-sf', '--silent', '--fail'} for x in opts):
             u = urlsplit(urls[0])
-            if u.scheme in {'http', 'https'} and u.hostname and not (u.username or u.password or u.query or u.fragment):
+            if (u.scheme in {'http', 'https'} and u.hostname and '@' not in u.netloc
+                    and not (u.query or u.fragment)):
                 return None
     if argv[:2] == ['imsg', 'send']:
         cfg = _owner_cfg(owner_config_path)
