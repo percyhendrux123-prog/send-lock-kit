@@ -1,8 +1,13 @@
 {
-  "name": "send-lock",
-  "description": "Default-deny tool policy using the send-lock kit allowlist. Not a sandbox.",
+  "name": "axiom-send-lock",
+  "displayName": "Send-Lock",
+  "description": "Default-deny tool policy using the send-lock kit allowlist: blocks sends, uploads, pushes, MCP and unknown tools before they run. Not a sandbox.",
   "version": "0.1.0",
-  "author": { "name": "Axiom" },
+  "author": { "name": "Deploy Axiom" },
+  "homepage": "https://github.com/percyhendrux123-prog/send-lock-kit",
+  "repository": "https://github.com/percyhendrux123-prog/send-lock-kit",
   "license": "MIT",
+  "keywords": ["guardrails", "outbound", "allowlist", "hooks"],
+  "icon": "./.claude-plugin/icon.png",
   "engines": { "claude-code": ">=2.1.323" }
 }

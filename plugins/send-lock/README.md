@@ -102,6 +102,17 @@ starts (the kit's systemd unit does). See "What happens when it breaks" in the m
 
 ## Claude Code
 
+**A disabled hook can't block.** If the plugin is not installed, is disabled, or
+hooks are switched off (for example `"disableAllHooks": true` in settings), send-lock
+blocks nothing and every call goes through. Check that it is on before relying on it.
+
+Install from the Deploy Axiom catalog:
+
+```sh
+claude plugin marketplace add percyhendrux123-prog/axiom-plugins
+claude plugin install axiom-send-lock@deploy-axiom
+```
+
 Use Claude Code **2.1.323 or newer**, with `python3` (3.11+) on a trusted `PATH`, on
 macOS or Linux. From a checkout, test without installing into your normal profile:
 
