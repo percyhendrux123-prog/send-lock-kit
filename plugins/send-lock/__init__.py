@@ -15,7 +15,12 @@ Owner values are read at call time from <HERMES_HOME>/axiom-owner.json, or from 
 named by the environment variable AXIOM_OWNER_CONFIG. The file name is kept for
 compatibility. Keys the hook reads: step (integer 0-4), allow_imessage (true/false),
 owner_name and axiom_contact (shown in block messages). A missing, unreadable or invalid
-file means step 0.
+file means step 0, and so does anything that is not a regular file of 64 KB or less (A925:
+a FIFO there used to hang the hook).
+
+Failure behaviour (A925, tests/test_fail_closed.py): any exception in the policy, including
+SystemExit, returns a block. If the plugin is not loaded at all, Hermes has no guard to ask;
+scripts/send_lock_canary.py, run before the gateway starts, refuses to start in that case.
 
 Side effects: reads the owner config; appends one line per refusal (tool name and kind, never
 the arguments) to <HERMES_HOME>/logs/send-lock.log. No network, subprocess or model calls.
@@ -32,10 +37,12 @@ import functools
 import json
 import os
 import re
+import stat
 from datetime import datetime
 from pathlib import Path
 
 VERSION = "kit-2.0"
+OWNER_CFG_MAX_BYTES = 64 * 1024  # A925: a larger owner config is treated as missing (step 0)
 HOME = str(Path.home())
 HH = str(Path(os.environ.get("HERMES_HOME") or (HOME + "/.hermes")))  # import-time value; see _hh()
 
@@ -71,7 +78,19 @@ def _owner_cfg():
     """Read the owner config at call time. Never cached, never logged. {} on any problem."""
     p = os.environ.get("AXIOM_OWNER_CONFIG") or (_hh() + "/axiom-owner.json")
     try:
-        d = json.loads(Path(p).read_text(), object_pairs_hook=_unique_object)
+        # A925: open without blocking and read only a small regular file. A FIFO, device or
+        # directory in place of the config must not hang the hook; it counts as missing (step 0).
+        fd = os.open(p, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > OWNER_CFG_MAX_BYTES:
+                return {}
+            raw = os.read(fd, OWNER_CFG_MAX_BYTES + 1)
+        finally:
+            os.close(fd)
+        if len(raw) > OWNER_CFG_MAX_BYTES:
+            return {}
+        d = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError, RecursionError):
         return {}
@@ -295,9 +314,15 @@ def _log(tool, kind, snippet):
     try:
         log = _log_path()
         log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open("a") as f:
-            f.write(f"{datetime.now().isoformat(timespec='seconds')}\t{VERSION}\t{kind}\t{tool}\t{snippet[:400]!r}\n")
-    except OSError:
+        line = f"{datetime.now().isoformat(timespec='seconds')}\t{VERSION}\t{kind}\t{tool}\t{snippet[:400]!r}\n"
+        # A925: never wait on the log. A FIFO with no reader fails at once (ENXIO) instead of
+        # hanging the hook; a log problem never turns a refusal into an allow.
+        fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NONBLOCK", 0), 0o600)
+        try:
+            os.write(fd, line.encode("utf-8", "replace"))
+        finally:
+            os.close(fd)
+    except (OSError, ValueError):
         pass
 
 
@@ -509,17 +534,21 @@ def check(tool_name, args):
     return _fmt(kind) if kind else None
 
 
+CRASH_BLOCK_MESSAGE = ("BLOCKED by Axiom send-lock: kit policy unavailable (the guard hit an error); "
+                       "ask the owner/operator. No tool was approved.")
+
+
 def pre_tool_call(tool_name=None, args=None, **_):
     # Hermes may skip a raising hook. A policy failure must return a block, never
-    # depend on the host treating a Python exception as a refusal.
+    # depend on the host treating a Python exception as a refusal (A925: SystemExit too).
     try:
         kind = classify(tool_name or "", args if args is not None else {})
         if kind:
             _log(tool_name, kind, '<kit refusal; arguments omitted>')
             return {"action": "block", "message": _fmt(kind)}
         return None
-    except Exception:
-        return {"action":"block", "message":"BLOCKED: kit policy unavailable; ask the owner/operator. No tool was approved."}
+    except (Exception, SystemExit):
+        return {"action": "block", "message": CRASH_BLOCK_MESSAGE}
 
 
 def register(ctx):

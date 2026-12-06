@@ -8,6 +8,10 @@ Type=simple
 WorkingDirectory=%h
 Environment=HERMES_HOME=%h/.hermes
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# A925: refuse to start unless send-lock is loaded and refusing sends. Hermes runs only the
+# plugins it loaded; a send-lock that failed to load would leave every tool call allowed.
+# No '-' prefix: a failed or missing canary keeps the gateway down (fails closed).
+ExecStartPre=%h/.hermes/hermes-agent/venv/bin/python %h/.hermes/scripts/send_lock_canary.py
 ExecStart=%h/.local/bin/hermes gateway
 Restart=on-failure
 RestartSec=10

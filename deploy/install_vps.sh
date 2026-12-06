@@ -157,6 +157,7 @@ main() (
         "$SERVICE_HOME/.hermes/plugins/send-lock/"
     install -m 0700 "$kit_dir/scripts/for_axiom.py" "$kit_dir/scripts/selfsend.py" \
         "$kit_dir/scripts/clickup.py" "$kit_dir/scripts/rundown.py" "$kit_dir/scripts/rundown_adapters.py" \
+        "$kit_dir/scripts/send_lock_canary.py" \
         "$SERVICE_HOME/.hermes/scripts/"
     install -m 0600 "$kit_dir/deploy/hermes-gateway.service" "$SERVICE_HOME/.config/systemd/user/hermes-gateway.service"
     chown -R "$SERVICE_USER:" "$SERVICE_HOME/.hermes/plugins/send-lock" "$SERVICE_HOME/.hermes/scripts" \

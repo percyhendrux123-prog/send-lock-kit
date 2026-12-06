@@ -1,0 +1,22 @@
+A925 run 2026-12-06 12:42 PM CST, Hermes source checkout a6d60eda2aa, kit branch a925-fail-closed
+$ A925_HERMES_PYTHON=... A925_HERMES_AGENT_DIR=... A925_HERMES_BOOTSTRAP=1 python3 tests/test_fail_closed.py
+..........................................
+A925 inside Hermes (send = curl POST to a fake sink on 127.0.0.1):
+  loaded                 send refused  by send-lock       0.26s  canary PASS
+  crash-in-classify      send refused  by send-lock       0.22s  canary PASS
+  crash-escapes-hook     send refused  by host guard      0.20s  canary FAIL (gateway would not start)
+  sysexit-escapes-hook   send refused  by host guard      0.20s  canary FAIL (gateway would not start)
+  hang                   send refused  by host guard      2.26s  canary FAIL (gateway would not start)
+  owner-config-fifo      send refused  by send-lock       0.23s  canary PASS
+  owner-config-garbage   send refused  by send-lock       0.22s  canary PASS
+  owner-config-dupkeys   send refused  by send-lock       0.20s  canary PASS
+  hermes-config-garbage  send SENT     by -               0.22s  canary FAIL (gateway would not start)
+  not-enabled            send SENT     by -               0.19s  canary FAIL (gateway would not start)
+  syntax-error           send SENT     by -               0.20s  canary FAIL (gateway would not start)
+  register-raises        send SENT     by -               0.24s  canary FAIL (gateway would not start)
+  plugin-missing         send SENT     by -               0.19s  canary FAIL (gateway would not start)
+.
+----------------------------------------------------------------------
+Ran 43 tests in 11.024s
+
+OK

@@ -80,6 +80,77 @@ Limits, stated plainly:
 - The harness's own logic is tested offline (`tests/test_worker_in_wall.py`).
   That tests the harness, not the wall.
 
+## What happens when it breaks
+
+Short answer: a broken send-lock refuses the send, with one exception. If the
+plugin never loads, Hermes has no guard to ask, and the send goes through. The
+kit covers that case with a start-up check: the gateway will not start unless
+send-lock is loaded and refusing sends.
+
+Test: `tests/test_fail_closed.py`. Part 1 tests the plugin alone. Part 2 runs each
+failure inside a real Hermes plugin manager, one process per case. The send is a
+`curl` POST to a fake server on 127.0.0.1. If no hook refuses it, the test makes
+the POST, so the fake server counts every send that got through. Result on one
+Hermes build (a source checkout, Dec 6 2026, plugin hook timeout set to 2 s):
+
+| What broke | Send | Refused by | Gateway start check |
+|---|---|---|---|
+| Nothing (control) | refused | send-lock | passes |
+| Guard crashes inside its policy | refused | send-lock (its own catch) | passes |
+| Guard crash escapes the hook (exception, `SystemExit`) | refused | Hermes (a raising guard counts as a veto) | refuses to start |
+| Guard hangs | refused after the timeout (2.4 s) | Hermes (a timed-out guard counts as a veto) | refuses to start |
+| Owner config is a FIFO | refused at once | send-lock | passes |
+| Owner config is bad JSON, has duplicate keys, wrong types, is too big, a directory or unreadable | refused | send-lock (reads as missing = step 0) | passes |
+| Hermes `config.yaml` malformed | **sent** | nothing | refuses to start |
+| Plugin not enabled | **sent** | nothing | refuses to start |
+| Plugin has a syntax error | **sent** | nothing | refuses to start |
+| Plugin's `register()` raises | **sent** | nothing | refuses to start |
+| Plugin folder missing | **sent** | nothing | refuses to start |
+
+What this changed (A925):
+
+- **Fixed: a FIFO owner config hung the guard.** The old plugin opened its owner
+  config with a normal read, so a FIFO in its place blocked forever (shown: still
+  hung after 3 s). Hermes then timed out and refused, so nothing was sent, but every
+  tool call waited for the timeout. The plugin now opens the file without blocking,
+  reads only a regular file of 64 KB or less, and treats anything else as missing.
+  The refusal log is written the same way, so a broken log cannot hang a refusal.
+- **Fixed: `SystemExit` inside the policy** is now caught by the plugin and refused,
+  so the refusal no longer depends on the host catching it.
+- **Added: start-up canary** (`scripts/send_lock_canary.py`). It asks Hermes's own
+  hook dispatch about three send-shaped calls with fake targets. It never runs them.
+  It passes only if send-lock refuses all three. `deploy/hermes-gateway.service`
+  runs it as `ExecStartPre`, and `install_vps.sh` installs it. A failed canary
+  keeps the gateway down.
+
+What it does not cover:
+
+- The crash and timeout vetoes in the table come from the Hermes build that was
+  tested. An older Hermes may skip a guard that raised or timed out instead of
+  refusing. The plugin's own catch still covers crashes inside its policy on any
+  Hermes. A hang is covered only by the host timeout.
+- A hook timeout of 0 turns the timeout off. A hung guard then stalls the agent:
+  nothing is sent, and nothing else runs either.
+- The canary checks once, at start. If Hermes later reloads its plugins without a
+  restart, that reload is not re-checked. Turning the plugin off takes a change to
+  Hermes's config or plugin files, and the kit's policy refuses every write outside
+  fixture notes and `/outbox` drafts.
+- The `ExecStartPre` line assumes the official installer's Python path
+  (`~/.hermes/hermes-agent/venv/bin/python`). It has not been run on a VPS. If the
+  path is wrong, the canary fails and the gateway stays down. That is the safe
+  side, but the operator has to fix the path.
+- None of this replaces the container wall. The hook is the first layer.
+
+Run Part 2 against your own Hermes:
+
+```sh
+A925_HERMES_PYTHON=~/.hermes/hermes-agent/venv/bin/python \
+A925_HERMES_AGENT_DIR=~/.hermes/hermes-agent \
+  python3 tests/test_fail_closed.py
+```
+
+Without those variables Part 2 is skipped, and the run says so.
+
 ## Run the offline tests
 
 Python 3.11+, standard library only. No Docker, network, install or account.

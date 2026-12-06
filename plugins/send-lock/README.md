@@ -92,6 +92,11 @@ Tests (standard library only, from the repository root):
 ```sh
 python3 tests/test_send_lock.py      # legacy matrix
 python3 tests/test_one_door_plugin.py  # the registered policy
+python3 tests/test_fail_closed.py      # crash, hang, bad config, not loaded (A925)
 ```
+
+If the guard breaks: a crash or bad owner config refuses the call. If the plugin is not
+loaded, Hermes allows everything, so run `scripts/send_lock_canary.py` before the gateway
+starts (the kit's systemd unit does). See "What happens when it breaks" in the main README.
 
 License: MIT (see the repository `LICENSE`).
