@@ -9,10 +9,18 @@ python3 scripts/rundown.py --fixtures demo/fixtures --now 2026-11-10T08:00:00-06
 printf '\nOffline test suites\n'
 printf '\nRunning required tests/test_grok_send_lock.py suite\n'
 python3 -c '
+import importlib.util
 import unittest
-suite = unittest.defaultTestLoader.discover("tests", pattern="test_grok_send_lock.py")
+from pathlib import Path
+path = Path("tests/test_grok_send_lock.py")
+if not path.is_file():
+    raise SystemExit("Missing Grok Send-Lock suite")
+spec = importlib.util.spec_from_file_location("test_grok_send_lock", path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+suite = unittest.defaultTestLoader.loadTestsFromModule(module)
 if not suite.countTestCases():
-    raise SystemExit("Missing or empty Grok Send-Lock suite")
+    raise SystemExit("Empty Grok Send-Lock suite")
 raise SystemExit(not unittest.TextTestRunner().run(suite).wasSuccessful())
 '
 for suite in tests/test_*.py; do
