@@ -188,3 +188,11 @@ step means 0, and only the JSON boolean `true` opens the iMessage exception at 3
   separately testing those surfaces.
 
 License: MIT (see `LICENSE`).
+
+## Grok Build (Terminal UI)
+
+**On Grok:** Requires Python 3. The existing kit decides; explicit `AXIOM_OWNER_CONFIG` or `$GROK_PLUGIN_DATA/axiom-owner.json` controls the owner step. Native edit/search-replace is not a whole-file Write and is refused. Unknown names or execution arguments deny. This hook never overrides Grok permissions and is not an OS sandbox.
+
+`PreToolUse` → `PreToolUse` (all tools).
+
+Use `grok inspect --json` with the plugin root to verify discovery and trust before relying on this port.

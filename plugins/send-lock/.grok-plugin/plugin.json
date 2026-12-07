@@ -1,0 +1,12 @@
+{
+  "name": "axiom-send-lock",
+  "description": "Default-deny kit tool policy. Covers supported Grok tools; not an OS sandbox.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Deploy Axiom"
+  },
+  "homepage": "https://github.com/percyhendrux123-prog/send-lock-kit",
+  "repository": "https://github.com/percyhendrux123-prog/send-lock-kit",
+  "license": "MIT",
+  "hooks": "./hooks/grok.json"
+}
