@@ -22,7 +22,7 @@ class TestGrokSendLock(unittest.TestCase):
         self.env = {'PATH': os.defpath, 'HOME': str(self.home), 'GROK_PLUGIN_ROOT': str(self.root),
                     'GROK_PLUGIN_DATA': str(self.data), 'GROK_HOOK_EVENT': 'pre_tool_use'}
 
-    def check(self, name, args, code, raw=None, **extra):
+    def check(self, name, args, code, raw=None, omit=(), **extra):
         manifest = json.loads((self.root / '.grok-plugin/plugin.json').read_text())
         hooks = self.root / manifest['hooks']
         [group] = json.loads(hooks.read_text())['hooks']['PreToolUse']
@@ -34,6 +34,8 @@ class TestGrokSendLock(unittest.TestCase):
                      cwd=str(self.home), workspaceRoot=str(self.home), toolName=name,
                      toolUseId='fixture-call', toolInput=args, toolInputTruncated=False)
         event.update(extra)
+        for field in omit:
+            del event[field]
         p = subprocess.run([hooks.parent / hook['command']], cwd=self.home, env=self.env,
                            input=raw if raw is not None else json.dumps(event), capture_output=True,
                            text=True, timeout=3)
@@ -68,6 +70,16 @@ class TestGrokSendLock(unittest.TestCase):
         self.check('bash', {'command': 'pwd'}, 2, toolInputTruncated=True)
         self.check('bash', {'command': 'pwd', 'unrecognized': True}, 2)
         self.check('bash', {'command': 'pwd'}, 2, tool_name='read_file')
+
+    def test_canonical_completeness_required_and_secondary_must_agree(self):
+        command = {'command': 'pwd'}
+        self.check('bash', command, 0, tool_input_truncated=False)
+        self.check('bash', command, 2, omit=('toolInputTruncated',))
+        self.check('bash', command, 2, omit=('toolInputTruncated',), tool_input_truncated=False)
+        for bad in (True, None, 0, 'false'):
+            self.check('bash', command, 2, tool_input_truncated=bad)
+        self.check('bash', command, 2, omit=('toolUseId',))
+        self.check('bash', [], 2)
 
     def test_owner_data_and_claude_env_fallback(self):
         (self.data / 'axiom-owner.json').write_text('{"step":3,"allow_imessage":true}')

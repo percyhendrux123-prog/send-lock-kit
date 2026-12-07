@@ -49,11 +49,17 @@ def main():
         event = kit['_load_json'](raw)
         if event['hookEventName'] not in ('pre_tool_use', 'PreToolUse') or event.get('hook_event_name', 'PreToolUse') not in ('pre_tool_use', 'PreToolUse'):
             raise ValueError('not PreToolUse')
-        if event.get('toolInputTruncated', False) is not False:
-            raise ValueError('truncated input')
+        if event.get('toolInputTruncated') is not False or event.get('tool_input_truncated', False) is not False:
+            raise ValueError('input completeness not established')
         name, args = event['toolName'], event['toolInput']
-        if name != event.get('tool_name', name) or args != event.get('tool_input', args):
-            raise ValueError('conflicting aliases')
+        if not isinstance(args, dict) or not all(claude['nonempty_text'](event[key]) and event[key].strip() and len(event[key]) <= 256
+                                                 for key in ('toolName', 'sessionId', 'toolUseId')):
+            raise ValueError('invalid tool envelope')
+        for camel, snake in [('toolName', 'tool_name'), ('toolInput', 'tool_input'),
+                             ('sessionId', 'session_id'), ('toolUseId', 'tool_use_id'),
+                             ('workspaceRoot', 'workspace_root')]:
+            if snake in event and json.dumps(event[camel], sort_keys=True) != json.dumps(event[snake], sort_keys=True):
+                raise ValueError('conflicting aliases')
         tool, args = translate(name, args, claude)
         if os.environ.get('GROK_PLUGIN_DATA'):
             os.environ['CLAUDE_PLUGIN_DATA'] = os.environ['GROK_PLUGIN_DATA']

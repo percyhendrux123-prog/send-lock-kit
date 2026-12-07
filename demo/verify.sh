@@ -7,7 +7,16 @@ printf 'Fake-data verification | executor: %s\n' "${1:-direct-shell}"
 printf 'No model login, bot token, Google/ClickUp/Discord calls or sends.\n\n'
 python3 scripts/rundown.py --fixtures demo/fixtures --now 2026-11-10T08:00:00-06:00
 printf '\nOffline test suites\n'
+printf '\nRunning required tests/test_grok_send_lock.py suite\n'
+python3 -c '
+import unittest
+suite = unittest.defaultTestLoader.discover("tests", pattern="test_grok_send_lock.py")
+if not suite.countTestCases():
+    raise SystemExit("Missing or empty Grok Send-Lock suite")
+raise SystemExit(not unittest.TextTestRunner().run(suite).wasSuccessful())
+'
 for suite in tests/test_*.py; do
+    [[ "$suite" == tests/test_grok_send_lock.py ]] && continue
     printf '\n$ python3 %s\n' "$suite"
     python3 "$suite"
 done
