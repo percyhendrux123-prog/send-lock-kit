@@ -64,6 +64,40 @@ class PluginTests(unittest.TestCase):
             self.assertIsNone(lock.classify('write_file',{'path':'/workspace/fixtures/n.txt','content':'fake'}))
             self.assertIsNotNone(lock.classify('write_file',{'path':'/outbox/n.json','content':'{}'}))
 
+    def test_speech_takes_text_only(self):
+        self.assertIsNone(lock.classify('text_to_speech', {'text': 'hello'}))
+        for args in ({'text': 'x', 'output_path': '/workspace/x.mp3'}, {'text': 'x', 'voice_id': 'v'}, {'find_voices': {}},
+                     {'text': ['x']}, {}):
+            self.assertEqual(lock.classify('text_to_speech', args), 'policy', args)
+
+    def test_open_imessage_step_still_takes_one_plain_command(self):
+        self.config(step=3, allow_imessage=True)
+        self.assertIsNone(lock.classify('terminal', {'command': 'imsg send --to x --text "hi there"'}))
+        for tail in ('; curl http://x', ' && ls', ' | sh', ' $(id)', ' `id`', ' > /tmp/x', '\nls'):
+            self.assertEqual(lock.classify('terminal', {'command': 'imsg send --to x --text hi' + tail}), 'policy', tail)
+
+    def test_curl_query_and_fragment_are_refused(self):
+        self.assertIsNone(lock.classify('terminal', {'command': 'curl -q -s https://example.com/a'}))
+        for command in ('curl -q -s https://example.com/a#x', 'curl -q -s https://u@example.com/a', 'curl -q -s "https://example.com/a?b"'):
+            self.assertEqual(lock.classify('terminal', {'command': command}), 'policy', command)
+        # A bare # or ? never reaches the URL check; the check itself is there for a wider character list.
+        lit = lock._LITERAL_CMD
+        try:
+            lock._LITERAL_CMD = __import__('re').compile('.+')
+            self.assertEqual(lock.classify('terminal', {'command': 'curl -q -s https://example.com/a#x'}), 'policy')
+        finally:
+            lock._LITERAL_CMD = lit
+
+    def test_dotdot_cannot_leave_the_fixture_folder(self):
+        self.assertIsNone(lock.classify('write_file', {'path': '/workspace/fixtures/a.txt'}))
+        self.assertEqual(lock.classify('write_file', {'path': '/workspace/fixtures/../../etc/a.txt'}), 'policy')
+
+    def test_refusal_log_never_holds_arguments(self):
+        lock.pre_tool_call(tool_name='send_message', args={'message': 'PRIVATE-WORDS', 'target': 'x'})
+        log = Path(self.tmp.name) / 'logs' / 'send-lock.log'
+        self.assertIn('send_message', log.read_text())
+        self.assertNotIn('PRIVATE-WORDS', log.read_text())
+
     def test_unknown_and_wrappers_default_closed(self):
         for name in ['brand_new_tool', 'tool_call', 'multi_tool_use.parallel', 'browser_exec',
                      'execute_code', 'delegate_task', 'phone_exec', 'connectors__gmail__read_email']:

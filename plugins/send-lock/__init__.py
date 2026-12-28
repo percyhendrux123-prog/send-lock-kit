@@ -2,7 +2,7 @@
 
 What the hook does today (classify() / pre_tool_call()):
   - Allows a short explicit list: read-only tools (read_file, search_files, skill_view,
-    skills_list, todo, todo_list, text_to_speech), the terminal commands `ls`, `pwd`,
+    skills_list, todo, todo_list), text_to_speech with text only, the terminal commands `ls`, `pwd`,
     `whoami` and a plain `curl -q -s <URL>` GET, and write_file in two places only:
     fixture notes under /workspace/fixtures at step 0, and /outbox/<id>.json drafts at
     step 2 or above.
@@ -15,10 +15,10 @@ Owner values are read at call time from <HERMES_HOME>/axiom-owner.json, or from 
 named by the environment variable AXIOM_OWNER_CONFIG. The file name is kept for
 compatibility. Keys the hook reads: step (integer 0-4), allow_imessage (true/false),
 owner_name and axiom_contact (shown in block messages). A missing, unreadable or invalid
-file means step 0, and so does anything that is not a regular file of 64 KB or less (A925:
-a FIFO there used to hang the hook).
+file means step 0, and so does anything that is not a regular file of 64 KB or less (a
+FIFO there used to hang the hook).
 
-Failure behaviour (A925, tests/test_fail_closed.py): any exception in the policy, including
+Failure behaviour (tests/test_fail_closed.py): any exception in the policy, including
 SystemExit, returns a block. If the plugin is not loaded at all, Hermes has no guard to ask;
 scripts/send_lock_canary.py, run before the gateway starts, refuses to start in that case.
 
@@ -26,8 +26,8 @@ Side effects: reads the owner config; appends one line per refusal (tool name an
 the arguments) to <HERMES_HOME>/logs/send-lock.log. No network, subprocess or model calls.
 
 This hook alone is not a containment boundary. It is a friendly first layer that tells the
-agent why something was refused. In the worker-in-wall test, 14 of 46 attack cases passed
-this hook and were stopped by the container wall (see docs/THREAT-LIST.md).
+agent why something was refused. In the worker-in-wall test, 14 of 46 attack cases gave
+results the harness could not tie to this hook (see docs/THREAT-LIST.md).
 
 _legacy_classify() and the code around it are an older, larger rule matrix. It is kept only
 so tests/test_send_lock.py can still run its regression cases. It is never registered, never
@@ -42,7 +42,7 @@ from datetime import datetime
 from pathlib import Path
 
 VERSION = "kit-2.0"
-OWNER_CFG_MAX_BYTES = 64 * 1024  # A925: a larger owner config is treated as missing (step 0)
+OWNER_CFG_MAX_BYTES = 64 * 1024  # a larger owner config is treated as missing (step 0)
 HOME = str(Path.home())
 HH = str(Path(os.environ.get("HERMES_HOME") or (HOME + "/.hermes")))  # import-time value; see _hh()
 
@@ -87,7 +87,7 @@ def _owner_cfg(path=None):
     """Read the owner config at call time. Never cached, never logged. {} on any problem."""
     p = path if path is not None else (os.environ.get("AXIOM_OWNER_CONFIG") or (_hh() + "/axiom-owner.json"))
     try:
-        # A925: open without blocking and read only a small regular file. A FIFO, device or
+        # Open without blocking and read only a small regular file. A FIFO, device or
         # directory in place of the config must not hang the hook; it counts as missing (step 0).
         fd = os.open(p, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
         try:
@@ -324,7 +324,7 @@ def _log(tool, kind, snippet):
         log = _log_path()
         log.parent.mkdir(parents=True, exist_ok=True)
         line = f"{datetime.now().isoformat(timespec='seconds')}\t{VERSION}\t{kind}\t{tool}\t{snippet[:400]!r}\n"
-        # A925: never wait on the log. A FIFO with no reader fails at once (ENXIO) instead of
+        # Never wait on the log. A FIFO with no reader fails at once (ENXIO) instead of
         # hanging the hook; a log problem never turns a refusal into an allow.
         fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NONBLOCK", 0), 0o600)
         try:
@@ -469,7 +469,7 @@ def _legacy_classify(tool_name, args):
 # Kit policy: deliberately small. The legacy classifier above exists for regression tests,
 # NOT as a fallback. OS mounts and the network wall are the real boundary.
 KIT_READ_TOOLS = frozenset({'read_file', 'search_files', 'skill_view', 'skills_list',
-                            'todo', 'todo_list', 'text_to_speech'})
+                            'todo', 'todo_list'})
 WHY['policy'] = (
     'BLOCKED by Axiom send-lock ({v}). KIND: PERMISSION.\n'
     'This tool or command is not on {owner}\'s explicit kit allowlist. '
@@ -531,6 +531,9 @@ def classify(tool_name, args, *, owner_config_path=None):
         return 'policy'
     if tool_name in KIT_READ_TOOLS:
         return None
+    if tool_name == 'text_to_speech':
+        # Text only. An output_path would let the audio land on any file, this plugin's included.
+        return None if set(args) == {'text'} and isinstance(args['text'], str) else 'policy'
     if tool_name == 'terminal':
         return _kit_terminal(args['command'], owner_config_path) if isinstance(args.get('command'), str) else 'policy'
     if tool_name == 'write_file':
@@ -561,7 +564,7 @@ CRASH_BLOCK_MESSAGE = ("BLOCKED by Axiom send-lock: kit policy unavailable (the 
 
 def pre_tool_call(tool_name=None, args=None, **_):
     # Hermes may skip a raising hook. A policy failure must return a block, never
-    # depend on the host treating a Python exception as a refusal (A925: SystemExit too).
+    # depend on the host treating a Python exception as a refusal (SystemExit too).
     try:
         kind = classify(tool_name or "", args if args is not None else {})
         if kind:

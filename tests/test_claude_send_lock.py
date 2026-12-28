@@ -60,7 +60,7 @@ class ClaudeSendLock(unittest.TestCase):
         self.invoke("Bash", {"command": "pwd", "description": "Print working directory"}, 0)
 
     def test_shell_expansion_syntax_and_userinfo_do_not_pass(self):
-        # A932 review: zsh glob qualifiers / process substitution, quoting, tilde,
+        # zsh glob qualifiers / process substitution, quoting, tilde,
         # =cmd expansion, and empty URL userinfo.
         for command in ("ls fixture(name)", "ls fixture(e:true:)", "ls =(pwd)", "ls ~",
                         "ls 'fixture'", "ls !fixture", "ls fixture#", "ls ^fixture",

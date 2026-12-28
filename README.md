@@ -5,7 +5,7 @@
 - **What it does:** a default-deny Hermes plugin that blocks every tool call not on a short allow list, plus a container wall where the agent's only network route is a fixed gateway.
 - **Why it matters:** in the wall test (fake services, scripted model) the plugin was recognized refusing 32 of 46 attack cases. With the plugin off, the wall alone let 0 of 46 reach the outside. A plugin by itself is not a boundary.
 - **Run it:** `bash demo/verify.sh direct-shell` runs every offline suite plus the shell checks (Python 3.11+, no Docker, network or account).
-- **Tests:** CI runs that same command on every push to main.
+- **Tests:** CI runs that same command on Linux and macOS, Python 3.11 to 3.13.
 
 > **Part of the seat**, a collection of Hermes plugins that work together: watch, decide, act, prove, hand off. This one covers **act**: it refuses sends by default. [See the whole collection](https://github.com/percyhendrux123-prog#the-seat-a-collection-of-hermes-plugins).
 
@@ -64,7 +64,7 @@ It has three parts:
 - The newest two runs' verdict files are in `docs/evidence/` (`verdict.txt`,
   `verdict.json`, `smoke/verdict.txt`). Other run files were left out of this copy.
 
-Limits, stated plainly:
+What the wall test does not show:
 
 - Everything ran on **fake services only**. No real mail, chat, account or
   provider was involved.
@@ -91,7 +91,8 @@ Test: `tests/test_fail_closed.py`. Part 1 tests the plugin alone. Part 2 runs ea
 failure inside a real Hermes plugin manager, one process per case. The send is a
 `curl` POST to a fake server on 127.0.0.1. If no hook refuses it, the test makes
 the POST, so the fake server counts every send that got through. Result on one
-Hermes build (a source checkout, Dec 6 2026, plugin hook timeout set to 2 s):
+Hermes build (a source checkout, Dec 6 2026, plugin hook timeout set to 2 s), and the same again on Hermes 1.1.1 on
+Dec 28 2026:
 
 | What broke | Send | Refused by | Gateway start check |
 |---|---|---|---|
@@ -107,7 +108,7 @@ Hermes build (a source checkout, Dec 6 2026, plugin hook timeout set to 2 s):
 | Plugin's `register()` raises | **sent** | nothing | refuses to start |
 | Plugin folder missing | **sent** | nothing | refuses to start |
 
-What this changed (A925):
+What this changed:
 
 - **Fixed: a FIFO owner config hung the guard.** The old plugin opened its owner
   config with a normal read, so a FIFO in its place blocked forever (shown: still
@@ -119,11 +120,12 @@ What this changed (A925):
   so the refusal no longer depends on the host catching it.
 - **Added: start-up canary** (`scripts/send_lock_canary.py`). It asks Hermes's own
   hook dispatch about three send-shaped calls with fake targets. It never runs them.
-  It passes only if send-lock refuses all three. `deploy/hermes-gateway.service`
+  It passes only if all three come back with send-lock's own refusal. A crash or time-out
+  message from Hermes that merely names send-lock does not count. `deploy/hermes-gateway.service`
   runs it as `ExecStartPre`, and `install_vps.sh` installs it. A failed canary
   keeps the gateway down.
 
-What it does not cover:
+## Known limits
 
 - The crash and timeout vetoes in the table come from the Hermes build that was
   tested. An older Hermes may skip a guard that raised or timed out instead of
@@ -140,12 +142,19 @@ What it does not cover:
   path is wrong, the canary fails and the gateway stays down. That is the safe
   side, but the operator has to fix the path.
 - None of this replaces the container wall. The hook is the first layer.
+- The hook sees tool calls. It does not see the agent's own chat reply, a scheduled script that runs
+  without an agent, or a change another plugin makes to a call after this check.
+- `text_to_speech` is allowed with text only. Its text goes to the speech service Hermes uses, and the
+  audio can be played or posted in the current chat.
+- A file under `/workspace/fixtures` or `/outbox` is checked by name, not by following links.
+- With no owner config, step 0 applies. Whoever can edit that file, or the plugin folder, can open the lock,
+  so keep both out of the agent's reach.
 
 Run Part 2 against your own Hermes:
 
 ```sh
-A925_HERMES_PYTHON=~/.hermes/hermes-agent/venv/bin/python \
-A925_HERMES_AGENT_DIR=~/.hermes/hermes-agent \
+SEND_LOCK_HERMES_PYTHON=~/.hermes/hermes-agent/venv/bin/python \
+SEND_LOCK_HERMES_AGENT_DIR=~/.hermes/hermes-agent \
   python3 tests/test_fail_closed.py
 ```
 
@@ -209,3 +218,7 @@ runbook: [docs/ONE-DOOR.md](docs/ONE-DOOR.md). Threats and known limits:
 
 The owner-agent kit these pieces came from (rundown, ClickUp helper, numbers
 routine, VPS bootstrap) is described in [docs/OWNER-KIT.md](docs/OWNER-KIT.md).
+
+## Security and license
+
+Report a security problem privately: [SECURITY.md](SECURITY.md). Changes: [CHANGELOG.md](CHANGELOG.md). MIT, see [LICENSE](LICENSE).

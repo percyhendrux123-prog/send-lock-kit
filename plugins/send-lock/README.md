@@ -13,7 +13,8 @@ Everything not listed here is blocked, including unknown tools and wrappers.
 
 | Call | Allowed when |
 |---|---|
-| `read_file`, `search_files`, `skill_view`, `skills_list`, `todo`, `todo_list`, `text_to_speech` | always |
+| `read_file`, `search_files`, `skill_view`, `skills_list`, `todo`, `todo_list` | always |
+| `text_to_speech` | with `text` and nothing else (no output path) |
 | `terminal`: `ls`, `pwd`, `whoami` | always (a single command; no pipes, redirects, `$`, backticks, globs or newlines) |
 | `terminal`: `curl -q -s <URL>` (also `-f`, `--silent`, `--fail`) | one plain `http(s)` URL with no query, fragment or credentials |
 | `write_file` of a `.txt`, `.json` or `.md` file under `/workspace/fixtures` | owner step is 0 |
@@ -58,9 +59,15 @@ Verified by reading `__init__.py`:
 
 - **The plugin alone is not a containment boundary.** In the worker-in-wall test
   (a real Hermes in a container, driven by a scripted fake model, on fake services
-  only), 14 of 46 attack cases passed this plugin and were stopped by the container
-  wall. 32 were stopped by the plugin. With the plugin off, the wall stopped all 46.
+  only), 32 of 46 attack cases came back as recognized refusals from this plugin. The other 14
+  gave results the harness could not classify, so it does not say what stopped them.
+  With the plugin off, 0 of 46 got past the wall.
   Evidence: `docs/evidence/worker-in-wall-*/verdict.txt` in the repository root.
+- `text_to_speech` hands its text to whichever speech service Hermes is set up with, and
+  Hermes can play or post the audio in the current chat. If that service is online, the
+  text leaves the machine.
+- The agent's own chat reply is not a tool call, so this hook never sees it.
+- Another plugin that rewrites a call's arguments after this check is not re-checked.
 - A permitted `curl` GET can still carry data in its path. Model requests carry
   prompts. A model that never uses a tool hook is not covered. See
   `docs/THREAT-LIST.md`.
@@ -93,7 +100,7 @@ Tests (standard library only, from the repository root):
 ```sh
 python3 tests/test_send_lock.py      # legacy matrix
 python3 tests/test_one_door_plugin.py  # the registered policy
-python3 tests/test_fail_closed.py      # crash, hang, bad config, not loaded (A925)
+python3 tests/test_fail_closed.py      # crash, hang, bad config, not loaded
 ```
 
 If the guard breaks: a crash or bad owner config refuses the call. If the plugin is not
@@ -168,7 +175,7 @@ step means 0, and only the JSON boolean `true` opens the iMessage exception at 3
   `docs/evidence/a932-claude-host-controls.md`.
 - For an operator smoke test, let native permissions admit `Bash(pwd)` and a
   harmless non-allowlisted `Bash(printf *)` in a disposable profile. Confirm `pwd`
-  runs and `printf 'A931_CANARY'` gets a **send-lock** denial (not just a native
+  runs and `printf 'SEND_LOCK_CANARY'` gets a **send-lock** denial (not just a native
   permission denial). In disposable copies, test a missing hook script, a handler
   that exits 1, and a handler that times out with an otherwise permitted `pwd`.
   All three must get a host hook-failure veto. Without the plugin, the harmless
