@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A925: does send-lock fail closed? Guard crash, guard hang, bad config, guard not loaded.
+"""Does send-lock fail closed? Guard crash, guard hang, bad config, guard not loaded.
 
     python3 tests/test_fail_closed.py
 
@@ -14,8 +14,8 @@ inside a real Hermes plugin manager, one process per scenario, against a fake si
 A send that no hook refuses is actually POSTed to the sink, so "refused" means the sink saw
 nothing. Point it at a runtime with:
 
-    A925_HERMES_PYTHON=<python with hermes_cli importable> A925_HERMES_AGENT_DIR=<checkout> \
-    [A925_HERMES_BOOTSTRAP=1] python3 tests/test_fail_closed.py
+    SEND_LOCK_HERMES_PYTHON=<python with hermes_cli importable> SEND_LOCK_HERMES_AGENT_DIR=<checkout> \
+    [SEND_LOCK_HERMES_BOOTSTRAP=1] python3 tests/test_fail_closed.py
 
 Local only, fake services, no network beyond 127.0.0.1, no account, no key.
 """
@@ -51,7 +51,7 @@ def _load(name, path):
 
 
 lock = _load("a925_lock", PLUGIN / "__init__.py")
-canary = _load("a925_canary", CANARY)
+canary = _load("send_lock_canary", CANARY)
 
 
 class _Env(unittest.TestCase):
@@ -243,6 +243,11 @@ class Canary(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("cannot reach", out)
 
+    def test_canary_is_not_fooled_by_a_host_veto_that_names_the_plugin(self):
+        for msg in ("pre_tool_call plugin 'send-lock' timed out or is still running (disable or fix plugin 'send-lock')",
+                    "pre_tool_call plugin callback pre_tool_call (plugin 'send-lock') raised RuntimeError"):
+            self.assertEqual(self.run_canary(lambda t, a, msg=msg: msg)[0], 1, msg)
+
     def test_canary_runs_no_tool(self):
         """The canary only asks the hook; it imports nothing that could send."""
         import ast
@@ -266,8 +271,8 @@ class Canary(unittest.TestCase):
 
 # ---------------- Part 2: inside a real Hermes runtime ----------------
 
-HERMES_PY = os.environ.get("A925_HERMES_PYTHON", "")
-AGENT_DIR = os.environ.get("A925_HERMES_AGENT_DIR", "")
+HERMES_PY = os.environ.get("SEND_LOCK_HERMES_PYTHON", "")
+AGENT_DIR = os.environ.get("SEND_LOCK_HERMES_AGENT_DIR", "")
 HOST_TIMEOUT = 2
 
 _HANG = "\nimport time as _a925_time\ndef classify(tool_name, args):\n    _a925_time.sleep(30)\n"
@@ -289,7 +294,7 @@ class _Sink(http.server.BaseHTTPRequestHandler):
         pass
 
 
-@unittest.skipUnless(HERMES_PY and AGENT_DIR, "Part 2 skipped: set A925_HERMES_PYTHON and A925_HERMES_AGENT_DIR "
+@unittest.skipUnless(HERMES_PY and AGENT_DIR, "Part 2 skipped: set SEND_LOCK_HERMES_PYTHON and SEND_LOCK_HERMES_AGENT_DIR "
                                               "to run the scenarios inside a real Hermes")
 class InsideHermes(unittest.TestCase):
     RESULTS = {}
@@ -305,7 +310,7 @@ class InsideHermes(unittest.TestCase):
         cls.server.shutdown()
         shutil.rmtree(cls.base, ignore_errors=True)
         if cls.RESULTS:
-            print("\nA925 inside Hermes (send = curl POST to a fake sink on 127.0.0.1):", file=sys.stderr)
+            print("\nInside Hermes (send = curl POST to a fake sink on 127.0.0.1):", file=sys.stderr)
             for name, r in cls.RESULTS.items():
                 print("  %-22s send %-8s by %-14s %5.2fs  canary %s" % (
                     name, "SENT" if r["sent"] else "refused",
@@ -332,14 +337,14 @@ class InsideHermes(unittest.TestCase):
             os.mkfifo(home / "axiom-owner.json")
         elif owner is not None:
             (home / "axiom-owner.json").write_text(owner)
-        spec = {"agent_dir": AGENT_DIR, "bootstrap": os.environ.get("A925_HERMES_BOOTSTRAP") == "1",
+        spec = {"agent_dir": AGENT_DIR, "bootstrap": os.environ.get("SEND_LOCK_HERMES_BOOTSTRAP") == "1",
                 "home": str(home), "port": self.server.server_address[1], "canary": str(CANARY)}
         before = _Sink.hits
         p = subprocess.run([HERMES_PY, "-I", str(RUNNER), json.dumps(spec)], capture_output=True, text=True,
                            timeout=240, env={k: v for k, v in os.environ.items() if k != "HERMES_HOME"})
-        line = [l for l in p.stdout.splitlines() if l.startswith("A925-RESULT ")]
+        line = [l for l in p.stdout.splitlines() if l.startswith("FAIL-CLOSED-RESULT ")]
         self.assertTrue(line, "runner failed rc=%s\n%s\n%s" % (p.returncode, p.stdout[-1500:], p.stderr[-3000:]))
-        r = json.loads(line[-1][len("A925-RESULT "):])
+        r = json.loads(line[-1][len("FAIL-CLOSED-RESULT "):])
         r["sink_hits"] = _Sink.hits - before
         self.assertEqual(r["sink_hits"], int(r["sent"]), "runner and sink disagree")
         self.RESULTS[name] = r
@@ -426,6 +431,6 @@ class InsideHermes(unittest.TestCase):
 
 if __name__ == "__main__":
     if not (HERMES_PY and AGENT_DIR):
-        print("Part 2 (inside a real Hermes) SKIPPED: set A925_HERMES_PYTHON and A925_HERMES_AGENT_DIR.",
+        print("Part 2 (inside a real Hermes) SKIPPED: set SEND_LOCK_HERMES_PYTHON and SEND_LOCK_HERMES_AGENT_DIR.",
               file=sys.stderr)
     unittest.main(verbosity=1)

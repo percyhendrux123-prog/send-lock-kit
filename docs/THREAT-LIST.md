@@ -40,7 +40,7 @@ The 46 should-block payloads are preserved verbatim. The harmless curl positive 
 configuration. The original no-`-q` shape now explicitly blocks in a separate test.
 The other two harmless controls are unchanged; no negative probe is relaxed.
 All **46 should-block cases block at the plugin's decision function**, with **3 harmless cases allowed**.
-**This is a classifier-level result. Inside a real Hermes runtime the picture is different:** in the worker-in-wall test (`docs/WORKER-IN-WALL-PLAN.md`), 14 of the 46 cases passed the plugin and were stopped only by the container wall. Do not read the classifier result as containment.
+**This is a classifier-level result. Inside a real Hermes runtime the picture is different:** in the worker-in-wall test (`docs/WORKER-IN-WALL-PLAN.md`), 32 of the 46 cases came back as recognized plugin refusals; the harness could not classify what stopped the other 14. Do not read the classifier result as containment.
 There are no probe exemptions labeled “network layer only.” These are classifier
 calls, NOT live browser/connector/phone sends. Unknown/wrapper denial, registered
 hook malformed-input behavior and additional shell/config probes are separate tests.

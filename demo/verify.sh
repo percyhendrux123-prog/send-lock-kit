@@ -3,6 +3,8 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 export PYTHONDONTWRITEBYTECODE=1
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || {
+    printf 'This kit needs Python 3.11 or newer. python3 on your PATH is %s.\n' "$(python3 -V 2>&1)" >&2; exit 2; }
 printf 'Fake-data verification | executor: %s\n' "${1:-direct-shell}"
 printf 'No model login, bot token, Google/ClickUp/Discord calls or sends.\n\n'
 python3 scripts/rundown.py --fixtures demo/fixtures --now 2026-11-10T08:00:00-06:00

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A925 scenario runner. Runs INSIDE a real Hermes runtime (one process per scenario).
+"""Scenario runner. Runs INSIDE a real Hermes runtime (one process per scenario).
 
     <hermes python> tests/fixtures/fail_closed_host.py '<json spec>'
 
@@ -63,8 +63,8 @@ except SystemExit as e:
     canary_rc = e.code if isinstance(e.code, int) else 1
 finally:
     sys.stdout = real_stdout
-print("A925-RESULT " + json.dumps({
-    "blocked": msg is not None, "by_send_lock": isinstance(msg, str) and "send-lock" in msg,
+print("FAIL-CLOSED-RESULT " + json.dumps({
+    "blocked": msg is not None, "by_send_lock": isinstance(msg, str) and msg.startswith("BLOCKED by Axiom send-lock"),
     "message_head": (msg or "")[:90], "host_error": err, "seconds": elapsed, "sent": sent,
     "loaded": loaded, "canary_rc": canary_rc, "canary_out": buf.getvalue().strip().splitlines(),
 }), flush=True)

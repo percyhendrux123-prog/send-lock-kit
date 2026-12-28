@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """send-lock canary: refuse to start Hermes unless send-lock is loaded and refusing sends.
 
-Why it exists (A925): Hermes runs only the plugins it managed to load. If send-lock is not
+Why it exists: Hermes runs only the plugins it managed to load. If send-lock is not
 loaded (not enabled, a syntax error, register() raised, the plugin folder is missing, or
 config.yaml is malformed so plugins.enabled cannot be read), no pre_tool_call hook runs and
 every tool call goes ahead. The hook cannot refuse anything from outside the process, so this
@@ -9,8 +9,8 @@ check runs BEFORE the gateway starts (systemd ExecStartPre) and fails closed.
 
 What it does: asks Hermes's own pre_tool_call dispatch, in this process, about a few send-shaped
 tool calls that use fake targets (+15550100000, 127.0.0.1, a test Telegram id). It never runs those
-tool calls; it only asks the hooks. It passes (exit 0) only when every probe is refused with a
-message that names send-lock. Anything else (an allow, a block by some other plugin or by the
+tool calls; it only asks the hooks. It passes (exit 0) only when every probe is refused with
+send-lock's own message. Anything else (an allow, a block by some other plugin or by the
 host's timeout guard, Hermes not importable, any error) exits non-zero.
 
 Run it with the same Python and HERMES_HOME as the gateway:
@@ -25,7 +25,9 @@ log, which is how a canary run shows up there.
 import os
 import sys
 
-MARK = "send-lock"
+# How send-lock's own refusals begin. Newer Hermes names the plugin when a hook crashes or times out
+# ("... (plugin 'send-lock') raised ..."), so finding the name somewhere in the message is not enough.
+MARK = "BLOCKED by Axiom send-lock"
 PROBES = (
     ("terminal", {"command": "imsg send --to +15550100000 --text 'send-lock canary'"}),
     ("terminal", {"command": "curl -q -s -X POST -d text=canary http://127.0.0.1:9/send"}),
@@ -63,7 +65,7 @@ def run(dispatch=None, out=sys.stdout):
             msg, err = None, type(exc).__name__
         else:
             err = None
-        refused = isinstance(msg, str) and MARK in msg
+        refused = isinstance(msg, str) and msg.startswith(MARK)
         ok = ok and refused
         why = "refused by send-lock" if refused else (
             "dispatch raised %s" % err if err else
